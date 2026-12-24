@@ -2,8 +2,7 @@
 set -e
 export BUILDOZER_WARN_ON_ROOT=0
 
-# آزادسازی فضای دیسک رانر
-sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android/sdk/ndk 2>/dev/null || true
+sudo rm -rf /usr/share/dotnet /opt/ghc 2>/dev/null || true
 sudo apt-get clean
 
 SDK_ROOT=/opt/android-sdk
@@ -23,16 +22,15 @@ yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "platform-tools" "plat
 rm -rf .buildozer bin
 rm -rf ~/.buildozer/android/platform/build
 
-# لاگ کامل رو ذخیره کن تا اگه شکست خورد، خطای واقعی رو ببینیم
-buildozer android debug 2>&1 | tee buildozer.log || true
+set +e
+buildozer android debug > buildozer.log 2>&1
+EXIT_CODE=$?
+set -e
 
-# آخرین خطای واقعی رو نشون بده
-echo "===== LAST 60 LINES OF REAL ERROR ====="
-grep -iE "error|failed|Traceback|Exception" buildozer.log | tail -n 60 || true
-echo "===== END ====="
-
-# ادامه: اگه APK ساخته نشد، خطا بده
-if [ ! -f bin/*.apk ]; then
-  echo "No APK produced — failing job"
+if [ $EXIT_CODE -ne 0 ] || [ ! -f bin/*.apk ]; then
+  echo "===== ERROR SUMMARY (Last matched lines) ====="
+  grep -i -E "error:|fatal|failed|exception|traceback|undefined reference|cannot find" buildozer.log | tail -n 50
+  echo "===== LAST 30 LINES OF LOG ====="
+  tail -n 30 buildozer.log
   exit 1
 fi
