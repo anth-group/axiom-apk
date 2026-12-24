@@ -33,8 +33,6 @@ jobs:
             yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT --licenses > /dev/null 2>&1 || true
             yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "platform-tools" "platforms;android-33" "build-tools;33.0.2" "build-tools;34.0.0" > /dev/null 2>&1 || true
 
-            pip install --upgrade "buildozer==1.5.0" "cython==0.29.33"
-
             cd /home/user/hostcwd
             rm -rf .buildozer bin
             buildozer android debug
