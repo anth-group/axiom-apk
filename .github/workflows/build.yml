@@ -12,7 +12,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build with Buildozer
+      - name: Build with Buildozer (fixed cryptography)
         uses: addnab/docker-run-action@v3
         with:
           image: ghcr.io/kivy/buildozer:latest
@@ -34,7 +34,11 @@ jobs:
             yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "platform-tools" "platforms;android-33" "build-tools;33.0.2" "build-tools;34.0.0" > /dev/null 2>&1 || true
 
             cd /home/user/hostcwd
+            # پاک کردن کامل کش‌های قبلی (مهم!)
             rm -rf .buildozer bin
+            # پاک کردن کش build داخل p4a
+            rm -rf /root/.buildozer/android/platform/build
+
             buildozer android debug
 
       - name: Upload APK
