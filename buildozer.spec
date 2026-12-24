@@ -22,7 +22,7 @@ android.archs = arm64-v8a
 android.allow_backup = True
 android.presplash_color = #0f1117
 
-p4a.branch = develop
+p4a.branch = v2024.1.21
 p4a.fork = kivy
 
 [buildozer]
