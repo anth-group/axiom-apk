@@ -12,7 +12,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build with Buildozer (p4a develop + pinned version)
+      - name: Build with Buildozer (patch libthorvg clang bug)
         uses: addnab/docker-run-action@v3
         with:
           image: ghcr.io/kivy/buildozer:latest
@@ -39,6 +39,23 @@ jobs:
             rm -rf .buildozer bin
             rm -rf /root/.buildozer/android/platform/build
 
+            # اجرای اول برای گرفتن سورس python-for-android
+            buildozer android debug || true
+
+            # Patch دقیق باگ libthorvg در سورس دانلودشده
+            P4A_DIR=$(find /home/user/hostcwd/.buildozer/android/platform -maxdepth 2 -type d -name "python-for-android" | head -n 1)
+            if [ -n "$P4A_DIR" ] && [ -f "$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py" ]; then
+              python3 - <<PY2
+p = "$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py"
+s = open(p).read()
+s = s.replace("clang_lib_dir = glob(pattern)[0]", "matches = glob(pattern); clang_lib_dir = matches[0] if matches else '/usr/lib'")
+open(p, "w").write(s)
+print("patched libthorvg")
+PY2
+            fi
+
+            # بیلد مجدد با سورس پچ‌شده
+            rm -rf .buildozer/android/platform/build
             buildozer android debug
 
       - name: Upload APK
