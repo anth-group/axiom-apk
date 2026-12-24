@@ -16,11 +16,13 @@ ln -sfn $SDK_ROOT/cmdline-tools/latest $SDK_ROOT/tools
 yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT --licenses > /dev/null 2>&1 || true
 yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "platform-tools" "platforms;android-33" "build-tools;34.0.0" > /dev/null 2>&1 || true
 
+# 彻底清理缓存，确保全新构建
 rm -rf .buildozer bin
 rm -rf ~/.buildozer/android/platform/build
 
 buildozer android debug || true
 
+# 自动修复 libthorvg 的 IndexError（如果仍然出现）
 P4A_DIR=$(find .buildozer/android/platform -maxdepth 2 -type d -name "python-for-android" | head -n 1)
 if [ -n "$P4A_DIR" ] && [ -f "$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py" ]; then
   python3 -c "
