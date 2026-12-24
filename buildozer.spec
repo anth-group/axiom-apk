@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,png,jpg,json,txt
 version = 24.7
 
-requirements = python3,kivy==2.3.0,requests,urllib3,chardet,idna,base58,mnemonic,pycryptodomex,colorama
+requirements = python3,kivy==2.2.1,requests,urllib3,chardet,idna,base58,mnemonic,colorama
 
 orientation = portrait
 fullscreen = 0
