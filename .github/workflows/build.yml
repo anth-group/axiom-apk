@@ -7,16 +7,26 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openjdk-17-jdk zip unzip autoconf automake libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev git wget python3-pip
+
+      - name: Install Buildozer
+        run: |
+          pip3 install --user --upgrade buildozer==1.5.0 cython==0.29.33 virtualenv
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
       - name: Run build script
-        uses: addnab/docker-run-action@v3
-        with:
-          image: ghcr.io/kivy/buildozer:latest
-          options: -v ${{ github.workspace }}:/home/user/hostcwd
-          run: bash /home/user/hostcwd/build.sh
-      - uses: actions/upload-artifact@v4
+        run: bash ./build.sh
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: axiom-apk
           path: bin/*.apk
