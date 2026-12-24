@@ -21,10 +21,8 @@ cd /home/user/hostcwd
 rm -rf .buildozer bin
 rm -rf /root/.buildozer/android/platform/build
 
-# 1. اجرای اول برای دریافت سورس p4a
 buildozer android debug || true
 
-# 2. وصله خودکار باگ libthorvg
 P4A_DIR=$(find /home/user/hostcwd/.buildozer/android/platform -maxdepth 2 -type d -name "python-for-android" | head -n 1)
 if [ -n "$P4A_DIR" ] && [ -f "$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py" ]; then
   python3 -c "
@@ -37,6 +35,5 @@ print('patched libthorvg')
 "
 fi
 
-# 3. بیلد مجدد
 rm -rf .buildozer/android/platform/build
 buildozer android debug
