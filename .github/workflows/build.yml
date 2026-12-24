@@ -12,10 +12,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build with Buildozer (pycryptodomex, no cryptography)
+      - name: Build with Buildozer (stable image, NDK 25b)
         uses: addnab/docker-run-action@v3
         with:
-          image: ghcr.io/kivy/buildozer:latest
+          image: kivy/buildozer:stable
           options: -v ${{ github.workspace }}:/home/user/hostcwd
           run: |
             set -e
@@ -33,9 +33,10 @@ jobs:
             yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT --licenses > /dev/null 2>&1 || true
             yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "platform-tools" "platforms;android-33" "build-tools;33.0.2" "build-tools;34.0.0" > /dev/null 2>&1 || true
 
+            pip install --upgrade "cython==0.29.36"
+
             cd /home/user/hostcwd
             rm -rf .buildozer bin
-            # پاک کردن کش p4a (بسیار مهم)
             rm -rf /root/.buildozer/android/platform/build
 
             buildozer android debug
