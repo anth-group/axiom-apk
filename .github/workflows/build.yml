@@ -12,26 +12,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build with Buildozer (GHCR image)
-        uses: addnab/docker-run-action@v3
-        with:
-          image: ghcr.io/kivy/buildozer:latest
-          options: -v ${{ github.workspace }}:/home/user/hostcwd
-          name: Build AXIOM APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main ]
-
-jobs:
-  build-android:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build with Buildozer (GHCR image)
+      - name: Build with Buildozer (preinstall stable build-tools)
         uses: addnab/docker-run-action@v3
         with:
           image: ghcr.io/kivy/buildozer:latest
@@ -39,15 +20,19 @@ jobs:
           run: |
             cd /home/user/hostcwd
             rm -rf .buildozer bin
-            buildozer android debug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: axiom-apk
-          path: bin/*.apk
-          run: |
-            cd /home/user/hostcwd
+            SDK_ROOT=/root/.buildozer/android/platform/android-sdk
+            mkdir -p $SDK_ROOT
+            # 1) unpack the same cmdline-tools buildozer uses, so it skips its own download
+            if [ ! -f $SDK_ROOT/tools/bin/sdkmanager ]; then
+              mkdir -p $SDK_ROOT/tools
+              curl -sL -o /tmp/cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-6514223_latest.zip
+              unzip -q /tmp/cmdline.zip -d /tmp/cmdline
+              cp -r /tmp/cmdline/cmdline-tools/* $SDK_ROOT/tools/
+              rm -rf /tmp/cmdline /tmp/cmdline.zip
+            fi
+            # 2) preinstall a stable build-tools version
+            yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "build-tools;37.0.0" > /dev/null 2>&1 || true
+            # 3) run buildozer
             buildozer android debug
 
       - name: Upload APK
