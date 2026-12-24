@@ -17,6 +17,35 @@ jobs:
         with:
           image: ghcr.io/kivy/buildozer:latest
           options: -v ${{ github.workspace }}:/home/user/hostcwd
+          name: Build AXIOM APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build with Buildozer (GHCR image)
+        uses: addnab/docker-run-action@v3
+        with:
+          image: ghcr.io/kivy/buildozer:latest
+          options: -v ${{ github.workspace }}:/home/user/hostcwd
+          run: |
+            cd /home/user/hostcwd
+            rm -rf .buildozer bin
+            buildozer android debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: axiom-apk
+          path: bin/*.apk
           run: |
             cd /home/user/hostcwd
             buildozer android debug
