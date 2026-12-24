@@ -12,7 +12,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build with Buildozer (fix sdkmanager + build-tools)
+      - name: Setup Android SDK & Build APK
         uses: addnab/docker-run-action@v3
         with:
           image: ghcr.io/kivy/buildozer:latest
@@ -22,20 +22,21 @@ jobs:
             rm -rf .buildozer bin
 
             SDK_ROOT=/root/.buildozer/android/platform/android-sdk
-
-            # 1) Extract commandlinetools into cmdline-tools/latest
             mkdir -p $SDK_ROOT/cmdline-tools/latest
+
+            # 1. دانلود و استخراج Command-line tools رسمی گوگل
             curl -sL -o /tmp/cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip
             unzip -q /tmp/cmdline.zip -d /tmp/cmdline
             mv /tmp/cmdline/cmdline-tools/* $SDK_ROOT/cmdline-tools/latest/
+            chmod +x $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
 
-            # 2) Create legacy 'tools' symlink for Buildozer
+            # 2. ساخت لینک نمادین برای مسیر قدیمی tools
             ln -sfn $SDK_ROOT/cmdline-tools/latest $SDK_ROOT/tools
 
-            # 3) Preinstall stable build-tools (37.0.0)
-            yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "build-tools;37.0.0" > /dev/null 2>&1 || true
+            # 3. نصب نسخه پایدار build-tools قبل از اجرای Buildozer
+            yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "build-tools;34.0.0" > /dev/null 2>&1 || true
 
-            # 4) Run buildozer
+            # 4. اجرای Buildozer
             buildozer android debug
 
       - name: Upload APK
