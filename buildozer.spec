@@ -6,9 +6,9 @@ source.dir = .
 source.include_exts = py,png,jpg,json,txt
 version = 24.7
 
-# نسخه‌ی cryptography رو به 3.4.8 پین کردیم (سازگار با p4a و OpenSSL)
-# openssl و pycryptodome رو حذف کردیم تا تداخل نداشته باشن
-requirements = python3,kivy==2.3.0,requests,urllib3,chardet,idna,aiohttp,base58,mnemonic,pynacl==1.5.0,cryptography==3.4.8,colorama,psutil,plyer
+# cryptography و pynacl کاملاً حذف شدند.
+# pycryptodomex جایگزین cryptography شد (بدون نیاز به OpenSSL).
+requirements = python3,kivy==2.3.0,requests,urllib3,chardet,idna,aiohttp,base58,mnemonic,pycryptodomex,colorama,psutil,plyer
 
 orientation = portrait
 fullscreen = 0
@@ -24,10 +24,9 @@ android.archs = arm64-v8a
 android.allow_backup = True
 android.presplash_color = #0f1117
 
-# تنظیمات p4a برای کامپایل cryptography
+# استفاده از branch develop برای p4a (پایدارتر از master برای cryptography)
 p4a.branch = develop
 p4a.fork = kivy
-p4a.extra_build_args = --openssl
 
 [buildozer]
 log_level = 2
