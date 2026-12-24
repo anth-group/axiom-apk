@@ -12,31 +12,37 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build with Buildozer (manual sdkmanager fix)
+      - name: Build with Buildozer (SDK in /opt + Buildozer 1.5.0)
         uses: addnab/docker-run-action@v3
         with:
           image: ghcr.io/kivy/buildozer:latest
           options: -v ${{ github.workspace }}:/home/user/hostcwd
           run: |
-            cd /home/user/hostcwd
-            rm -rf .buildozer bin
-
-            SDK_ROOT=/root/.buildozer/android/platform/android-sdk
+            set -e
+            SDK_ROOT=/opt/android-sdk
             mkdir -p $SDK_ROOT/cmdline-tools/latest
 
-            # 手动下载并放置 cmdline-tools 到正确位置
+            # 1) Command-line tools official Google
             curl -sL -o /tmp/cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip
             unzip -q /tmp/cmdline.zip -d /tmp/cmdline
             mv /tmp/cmdline/cmdline-tools/* $SDK_ROOT/cmdline-tools/latest/
             chmod +x $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
 
-            # 创建 Buildozer 期望的旧路径符号链接
+            # 2) Symlink مسیر قدیمی tools برای Buildozer
             ln -sfn $SDK_ROOT/cmdline-tools/latest $SDK_ROOT/tools
 
-            # 预先安装一个稳定的 build-tools 版本
-            yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "build-tools;34.0.0" > /dev/null 2>&1 || true
+            # 3) پذیرش لایسنس‌ها
+            yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT --licenses > /dev/null 2>&1 || true
 
-            # 运行 Buildozer
+            # 4) نصب platform-tools و build-tools پایدار
+            yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "platform-tools" "platforms;android-33" "build-tools;33.0.2" "build-tools;34.0.0" > /dev/null 2>&1 || true
+
+            # 5) نسخه‌های سازگار Buildozer/Cython
+            pip install --upgrade "buildozer==1.5.0" "cython==0.29.33"
+
+            # 6) Build
+            cd /home/user/hostcwd
+            rm -rf .buildozer bin
             buildozer android debug
 
       - name: Upload APK
