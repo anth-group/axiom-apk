@@ -6,8 +6,7 @@ source.dir = .
 source.include_exts = py,png,jpg,json,txt
 version = 24.7
 
-# kivy بدون پین نسخه تا p4a خودش نسخه سازگار رو انتخاب کنه
-requirements = python3,kivy,requests,urllib3,chardet,idna,aiohttp,base58,mnemonic,pycryptodomex,colorama,psutil,plyer
+requirements = python3,kivy==2.3.0,requests,urllib3,chardet,idna,aiohttp,base58,mnemonic,pycryptodomex,colorama,psutil,plyer
 
 orientation = portrait
 fullscreen = 0
@@ -23,8 +22,11 @@ android.archs = arm64-v8a
 android.allow_backup = True
 android.presplash_color = #0f1117
 
-p4a.branch = master
+# تغییر مهم: شاخه develop به جای master
+p4a.branch = develop
 p4a.fork = kivy
+# پین کردن نسخه سازگار با Kivy 2.3.0
+p4a.version = 2024.1.21
 
 [buildozer]
 log_level = 2
