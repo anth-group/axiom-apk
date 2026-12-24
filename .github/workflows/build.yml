@@ -1,4 +1,4 @@
-name: Build AXIOM APK
+name: Build APK
 
 on:
   workflow_dispatch:
@@ -6,51 +6,17 @@ on:
     branches: [ main ]
 
 jobs:
-  build-android:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build with Buildozer (patch libthorvg)
+      - uses: actions/checkout@v4
+      - name: Run build script
         uses: addnab/docker-run-action@v3
         with:
           image: ghcr.io/kivy/buildozer:latest
           options: -v ${{ github.workspace }}:/home/user/hostcwd
-          run: |
-            set -e
-            SDK_ROOT=/opt/android-sdk
-            mkdir -p $SDK_ROOT/cmdline-tools/latest
-
-            python3 -c "import urllib.request; urllib.request.urlretrieve('https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip', '/tmp/cmdline.zip')"
-
-            unzip -q /tmp/cmdline.zip -d /tmp/cmdline
-            mv /tmp/cmdline/cmdline-tools/* $SDK_ROOT/cmdline-tools/latest/
-            chmod +x $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
-
-            ln -sfn $SDK_ROOT/cmdline-tools/latest $SDK_ROOT/tools
-
-            yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT --licenses > /dev/null 2>&1 || true
-            yes | $SDK_ROOT/tools/bin/sdkmanager --sdk_root=$SDK_ROOT "platform-tools" "platforms;android-33" "build-tools;33.0.2" "build-tools;34.0.0" > /dev/null 2>&1 || true
-
-            pip install --upgrade "cython==0.29.36"
-
-            cd /home/user/hostcwd
-            rm -rf .buildozer bin
-            rm -rf /root/.buildozer/android/platform/build
-
-            # اجرای اول تا سورس p4a دانلود بشه
-            buildozer android debug || true
-
-            # اعمال patch از فایل patch.py
-            python3 /home/user/hostcwd/patch.py || true
-
-            # بیلد مجدد با سورس پچ‌شده
-            rm -rf .buildozer/android/platform/build
-            buildozer android debug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          run: bash /home/user/hostcwd/build.sh
+      - uses: actions/upload-artifact@v4
         with:
           name: axiom-apk
           path: bin/*.apk
