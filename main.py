@@ -198,7 +198,7 @@ class _InputBridge(io.TextIOBase):
         self._lock = threading.Lock()
     def readline(self, *a):
         self._active = True
-        self._ev.wait(timeout=60.0)
+        self._ev.wait(timeout=30.0)
         self._ev.clear()
         self._active = False
         with self._lock:
@@ -208,9 +208,12 @@ class _InputBridge(io.TextIOBase):
             self._q.append(str(l))
         self._ev.set()
     def clear(self):
-        with self._lock:
-            self._q.clear()
-        self._ev.clear()
+        try:
+            with self._lock:
+                self._q.clear()
+        except Exception: pass
+        try: self._ev.clear()
+        except Exception: pass
     def is_active(self): return self._active
 
 # ---------------- widgets ----------------
@@ -288,18 +291,11 @@ class LicenseGate(BoxLayout):
             Color(*ACCENT); self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=1.5)
         self.bind(pos=self._sync, size=self._sync)
 
-        # top row: AXIOM + theme toggle
-        top = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(8))
-        top.add_widget(Label(text="", size_hint_x=0.7))
-        self.add_widget(top)
-        # We'll add title separately for centering
-        self.title_lbl = Label(text="[b]AXIOM[/b]", markup=True, font_size=dp(24),
-                               color=ACCENT, size_hint_y=None, height=dp(30))
-        self.add_widget(self.title_lbl)
+        self.add_widget(Label(text="[b]AXIOM[/b]", markup=True, font_size=dp(24),
+                              color=ACCENT, size_hint_y=None, height=dp(30)))
         self.add_widget(Label(text="Select plan and enter license", font_size=dp(12),
                               color=DIM, size_hint_y=None, height=dp(18)))
 
-        # HWID row
         hwid_row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(6))
         hwid_row.add_widget(Label(text="Device ID", font_size=dp(12), color=DIM,
                                   size_hint_x=None, width=dp(78)))
@@ -310,23 +306,21 @@ class LicenseGate(BoxLayout):
         hwid_row.add_widget(self.hwid_field)
         self.copy_btn = GlassButton(text="COPY", size_hint_x=None, width=dp(66),
                                     font_size=dp(12), bold=True, tint=ACCENT)
-        self.copy_btn.bind(on_press=lambda x: self._copy_hwid())
+        self.copy_btn.bind(on_release=lambda x: self._copy_hwid())
         hwid_row.add_widget(self.copy_btn)
         self.add_widget(hwid_row)
 
-        # tier buttons
         grid = GridLayout(cols=2, spacing=dp(8), size_hint_y=None)
         grid.bind(minimum_height=grid.setter("height"))
         self._tier_buttons = {}
         for t in ["Free", "Beginner", "Advanced", "Monster", "Ultimate", "Custom"]:
             b = GlassButton(text=t, font_size=dp(13), bold=True, size_hint_y=None,
                             height=dp(42), tint=ACCENT, selected=(t == "Free"))
-            b.bind(on_press=lambda x, name=t: self.select_tier(name))
+            b.bind(on_release=lambda x, name=t: self.select_tier(name))
             grid.add_widget(b)
             self._tier_buttons[t] = b
         self.add_widget(grid)
 
-        # token
         token_card = Card(orientation="vertical", bg=INPUT_BG, padding=dp(6),
                           size_hint_y=None, height=dp(56))
         self.token_inp = TextInput(hint_text="License token...", multiline=False,
@@ -337,17 +331,16 @@ class LicenseGate(BoxLayout):
         token_card.add_widget(self.token_inp)
         self.add_widget(token_card)
 
-        # status
         self.status = Label(text="", font_size=dp(12), color=DIM,
                             size_hint_y=None, height=dp(36),
                             halign="center", valign="middle")
         self.status.bind(size=lambda l, *a: setattr(l, "text_size", l.size))
         self.add_widget(self.status)
 
-        # verify
         self.verify_btn = GlassButton(text="VERIFY", font_size=dp(14), bold=True,
                                       size_hint_y=None, height=dp(46), tint=OK)
-        self.verify_btn.bind(on_press=lambda x: self._verify())
+        # on_release: مطمئن‌تر برای لمس روی موبایل (first-touch هم رجیستر می‌شه)
+        self.verify_btn.bind(on_release=lambda x: self._verify())
         self.add_widget(self.verify_btn)
 
     def _sync(self, *a):
@@ -360,20 +353,46 @@ class LicenseGate(BoxLayout):
         try:
             Clipboard.copy(self.hwid_field.text or "")
             self.set_status("Device ID copied", OK)
-        except Exception: pass
+        except Exception as e:
+            self.set_status(f"Copy err: {str(e)[:40]}", ERR)
     def select_tier(self, tier):
-        self.selected_tier = tier
-        for t, b in self._tier_buttons.items(): b.set_selected(t == tier)
+        try:
+            self.selected_tier = tier
+            for t, b in self._tier_buttons.items(): b.set_selected(t == tier)
+        except Exception: pass
     def _verify(self):
-        if self.on_verify: self.on_verify(self.selected_tier, self.token_inp.text)
+        try:
+            self.set_status("Processing...", GOLD)
+            self.set_busy(True)
+            if not self.on_verify:
+                self.set_status("No handler", ERR)
+                self.set_busy(False)
+                return
+            token = (self.token_inp.text or "").strip()
+            tier = self.selected_tier or "Free"
+            if not token:
+                self.set_status("Enter license token first", ERR)
+                self.set_busy(False)
+                return
+            # defer تا UI رندر بشه، بعد callback
+            Clock.schedule_once(lambda dt: self.on_verify(tier, token), 0.05)
+        except Exception as e:
+            try:
+                self.set_status(f"Click err: {str(e)[:50]}", ERR)
+                self.set_busy(False)
+            except Exception: pass
     def set_status(self, msg, color=DIM):
-        self.status.text = msg; self.status.color = color
+        try:
+            self.status.text = msg; self.status.color = color
+        except Exception: pass
     def set_busy(self, busy):
-        self.verify_btn.disabled = busy
-        self.verify_btn.opacity = 1 if not busy else 0.5
-        for b in self._tier_buttons.values():
-            b.disabled = busy
-            b.opacity = 1 if not busy else 0.5
+        try:
+            self.verify_btn.disabled = busy
+            self.verify_btn.opacity = 1 if not busy else 0.5
+            for b in self._tier_buttons.values():
+                b.disabled = busy
+                b.opacity = 1 if not busy else 0.5
+        except Exception: pass
 
 # ---------------- main UI ----------------
 class AxiomUI(BoxLayout):
@@ -400,7 +419,6 @@ class AxiomUI(BoxLayout):
             self._line_buf = ""
             self._menu_items = []
             self._console_visible = False
-            self._last_error_shown = ""
 
             try:
                 _install_signal_patch(); _install_mp_stub()
@@ -427,7 +445,6 @@ class AxiomUI(BoxLayout):
             self.add_widget(self.out)
 
     def _build_app_layer(self):
-        # header
         hdr = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(78), spacing=dp(2))
         top = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(6))
         title = Label(text="[b]AXIOM[/b]  [color=#ffb060]v24.7[/color]", markup=True,
@@ -454,21 +471,18 @@ class AxiomUI(BoxLayout):
                       size=lambda l, *a: setattr(self._accent, "size", l.size))
         self.app_layer.add_widget(line_box)
 
-        # notification strip
         self.notification = Label(text="", font_size=dp(12), color=GOLD,
                                   size_hint_y=None, height=0, opacity=0,
                                   halign="center", valign="middle")
         self.notification.bind(size=lambda l, *a: setattr(l, "text_size", l.size))
         self.app_layer.add_widget(self.notification)
 
-        # menu
         self.menu_scroll = ScrollView(size_hint_y=1, do_scroll_x=False, bar_width=dp(3))
         self.menu_grid = GridLayout(cols=2, spacing=dp(10), size_hint_y=None, padding=dp(4))
         self.menu_grid.bind(minimum_height=self.menu_grid.setter("height"))
         self.menu_scroll.add_widget(self.menu_grid)
         self.app_layer.add_widget(self.menu_scroll)
 
-        # console
         self.console_card = Card(orientation="vertical", bg=CARD, padding=dp(8),
                                  spacing=dp(6), size_hint_y=None, height=0,
                                  opacity=0, disabled=True)
@@ -488,23 +502,22 @@ class AxiomUI(BoxLayout):
         self.console_card.add_widget(input_row)
         self.app_layer.add_widget(self.console_card)
 
-        # nav
         nav = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(6))
         back_btn = GlassButton(text="BACK", font_size=dp(12), bold=True, size_hint_x=1, tint=ACCENT2)
-        back_btn.bind(on_press=lambda x: self._nav_back())
+        back_btn.bind(on_release=lambda x: self._nav_back())
         nav.add_widget(back_btn)
         home_btn = GlassButton(text="HOME", font_size=dp(12), bold=True, size_hint_x=1, tint=ACCENT2)
-        home_btn.bind(on_press=lambda x: self._nav_home())
+        home_btn.bind(on_release=lambda x: self._nav_home())
         nav.add_widget(home_btn)
         send_btn = GlassButton(text="SEND", font_size=dp(12), bold=True, size_hint_x=1,
                                tint=ACCENT, text_color=(0.05, 0.05, 0.05, 1))
-        send_btn.bind(on_press=lambda x: self._send_prompt(self.prompt_inp))
+        send_btn.bind(on_release=lambda x: self._send_prompt(self.prompt_inp))
         nav.add_widget(send_btn)
         self.app_layer.add_widget(nav)
 
         self.stop_btn = GlassButton(text="STOP", size_hint_y=None, height=dp(40),
                                     font_size=dp(14), bold=True, tint=ERR)
-        self.stop_btn.bind(on_press=lambda x: self.stop())
+        self.stop_btn.bind(on_release=lambda x: self.stop())
         self.app_layer.add_widget(self.stop_btn)
 
     def _rd(self, *a):
@@ -515,12 +528,10 @@ class AxiomUI(BoxLayout):
         try:
             if self._verifying and self._verify_start > 0:
                 elapsed = time.time() - self._verify_start
-                if elapsed > 60 and self._run.is_set() is False:
-                    # Slim finished but no menu → reset
-                    self._clear_saved_license()
+                if elapsed > 90 and not self._run.is_set():
                     self.gate.set_busy(False)
                     hw = (self._hwid or "?")[:8]
-                    self.gate.set_status(f"Verification failed (HWID {hw}). Get new token.", ERR)
+                    self.gate.set_status(f"Timeout (HWID {hw}). Get new token.", ERR)
                     self._verifying = False
                     self._verify_start = 0
         except Exception: pass
@@ -536,18 +547,7 @@ class AxiomUI(BoxLayout):
             self.gate.set_hwid(self._hwid)
         except Exception:
             self._hwid = "UNKNOWN"; self.gate.set_hwid("UNKNOWN")
-
-        saved = self._load_saved_license()
-        if saved:
-            tier = saved.get("tier", "Free"); token = saved.get("token", "")
-            self.gate.select_tier(tier); self.gate.token_inp.text = token
-            self.gate.set_status("Checking saved license...", DIM)
-            self.gate.set_busy(True)
-            self._selected_tier = tier; self._pending_token = token
-            self._verifying = True; self._verify_start = time.time()
-            self._start_tier(tier, token)
-        else:
-            self._show_license_gate(f"Enter token for HWID {(self._hwid or '?')[:8]}", DIM)
+        self._show_license_gate(f"Enter token for HWID {(self._hwid or '?')[:8]}", DIM)
 
     def _udir(self):
         try: return App.get_running_app().user_data_dir
@@ -575,68 +575,79 @@ class AxiomUI(BoxLayout):
         except Exception: pass
         return h
 
-    def _license_path(self): return os.path.join(self._udir(), ".axiom_license.txt")
-    def _save_license(self, tier, token):
-        try:
-            os.makedirs(self._udir(), exist_ok=True)
-            open(self._license_path(), "w").write(json.dumps({"tier": tier, "token": token}))
-        except Exception: pass
-    def _load_saved_license(self):
-        try:
-            p = self._license_path()
-            if os.path.exists(p): return json.loads(open(p).read())
-        except Exception: pass
-        return None
-    def _clear_saved_license(self):
-        try:
-            p = self._license_path()
-            if os.path.exists(p): os.remove(p)
-        except Exception: pass
-
     def _show_license_gate(self, msg="", color=DIM):
-        self._license_gate_visible = True; self._license_ok = False; self._verifying = False
+        self._license_gate_visible = True
+        self._license_ok = False
+        self._verifying = False
         self._verify_start = 0.0
-        self.license_layer.size_hint_y = 1; self.license_layer.opacity = 1; self.license_layer.disabled = False
-        self.app_layer.size_hint_y = None; self.app_layer.height = 0
-        self.app_layer.opacity = 0; self.app_layer.disabled = True
-        self.gate.set_busy(False); self.gate.set_status(msg, color)
-        self.menu_grid.clear_widgets(); self.console_out.text = ""
-        self._console_visible = False; self._line_buf = ""; self._menu_items = []
+        self.license_layer.size_hint_y = 1
+        self.license_layer.opacity = 1
+        self.license_layer.disabled = False
+        self.app_layer.size_hint_y = None
+        self.app_layer.height = 0
+        self.app_layer.opacity = 0
+        self.app_layer.disabled = True
+        self.gate.set_busy(False)
+        self.gate.set_status(msg, color)
+        self.menu_grid.clear_widgets()
+        self.console_out.text = ""
+        self._console_visible = False
+        self._line_buf = ""
+        self._menu_items = []
         self._hide_console()
 
     def _hide_license_gate(self):
-        self._license_gate_visible = False; self._license_ok = True; self._verifying = False
+        self._license_gate_visible = False
+        self._license_ok = True
+        self._verifying = False
         self._verify_start = 0.0
-        self.license_layer.size_hint_y = None; self.license_layer.height = 0
-        self.license_layer.opacity = 0; self.license_layer.disabled = True
-        self.app_layer.size_hint_y = 1; self.app_layer.height = 0
-        self.app_layer.opacity = 1; self.app_layer.disabled = False
+        self.license_layer.size_hint_y = None
+        self.license_layer.height = 0
+        self.license_layer.opacity = 0
+        self.license_layer.disabled = True
+        self.app_layer.size_hint_y = 1
+        self.app_layer.height = 0
+        self.app_layer.opacity = 1
+        self.app_layer.disabled = False
         self.gate.set_busy(False)
         hw = (self._hwid or "?")[:8]
         self.lic.text = f"{self._selected_tier}  ·  {hw}"
 
     def verify_license(self, tier, token):
-        token = (token or "").strip()
-        if not token:
-            self.gate.set_status("Enter license token", ERR); return
-        # allow retry even if previous attempt stuck
-        if self._run.is_set():
-            # try to break old slim
+        try:
+            token = (token or "").strip()
+            if not token:
+                self.gate.set_status("Enter license token", ERR)
+                self.gate.set_busy(False)
+                return
+            # reset transient state
+            self._selected_tier = tier
+            self._pending_token = token
+            self._license_ok = False
+            self._verifying = True
+            self._verify_start = time.time()
+            self.gate.set_status(f"Verifying {tier}...", GOLD)
+            self.gate.set_busy(True)
+            # break prior stuck slim (no sleep!)
             try:
-                self._bridge.feed("Q")
-                self._bridge.feed("q")
+                if self._run.is_set():
+                    for k in ("Q", "q", "0"):
+                        try: self._bridge.feed(k)
+                        except Exception: pass
+                    self._run.clear()
             except Exception: pass
-            time.sleep(0.1)
-            self._run.clear()
-        self._bridge.clear()
-        self._selected_tier = tier
-        self._pending_token = token
-        self._license_ok = False
-        self.gate.set_status("Verifying...", DIM)
-        self.gate.set_busy(True)
-        self._verifying = True
-        self._verify_start = time.time()
-        self._start_tier(tier, token)
+            try:
+                self._bridge.clear()
+            except Exception: pass
+            # schedule thread start (یعنی بعد از اولین رندر status)
+            Clock.schedule_once(lambda dt: self._start_tier(tier, token), 0.05)
+        except Exception as e:
+            try:
+                self.gate.set_status(f"Verify err: {str(e)[:50]}", ERR)
+                self.gate.set_busy(False)
+            except Exception: pass
+            self._verifying = False
+            self._verify_start = 0
 
     # ---------------- menu / console ----------------
     def _set_menu_buttons(self, enabled):
@@ -645,22 +656,26 @@ class AxiomUI(BoxLayout):
                 ch.set_disabled(not enabled)
 
     def _show_menu(self, items):
-        self._hide_console()
-        self.menu_grid.clear_widgets()
-        for key, label in items:
-            txt = (label or "").strip()
-            if len(txt) > 34: txt = txt[:32] + "…"
-            b = GlassButton(text=txt, font_size=dp(14), bold=True, size_hint_y=None,
-                            height=dp(66), tint=ACCENT)
-            b.bind(on_press=lambda x, k=key: self._on_menu_choice(k))
-            self.menu_grid.add_widget(b)
-        self.menu_scroll.size_hint_y = 1; self.menu_scroll.opacity = 1; self.menu_scroll.disabled = False
+        try:
+            self._hide_console()
+            self.menu_grid.clear_widgets()
+            for key, label in items:
+                txt = (label or "").strip()
+                if len(txt) > 34: txt = txt[:32] + "…"
+                b = GlassButton(text=txt, font_size=dp(14), bold=True, size_hint_y=None,
+                                height=dp(66), tint=ACCENT)
+                b.bind(on_release=lambda x, k=key: self._on_menu_choice(k))
+                self.menu_grid.add_widget(b)
+            self.menu_scroll.size_hint_y = 1
+            self.menu_scroll.opacity = 1
+            self.menu_scroll.disabled = False
+        except Exception: pass
 
     def _on_menu_choice(self, key):
         try:
             self._bridge.feed(str(key))
             self._set_menu_buttons(False)
-            self._show_notification(f"Running option {key}...")
+            self._show_notification(f"Running {key}...")
             Clock.schedule_once(lambda dt: self._set_menu_buttons(True), 3)
         except Exception: pass
 
@@ -716,11 +731,13 @@ class AxiomUI(BoxLayout):
         except Exception: pass
 
     def _hide_console(self):
-        self._console_visible = False
-        self.console_card.size_hint_y = None; self.console_card.height = 0
-        self.console_card.opacity = 0; self.console_card.disabled = True
-        self.menu_scroll.size_hint_y = 1; self.menu_scroll.height = 0
-        self.menu_scroll.opacity = 1; self.menu_scroll.disabled = False
+        try:
+            self._console_visible = False
+            self.console_card.size_hint_y = None; self.console_card.height = 0
+            self.console_card.opacity = 0; self.console_card.disabled = True
+            self.menu_scroll.size_hint_y = 1; self.menu_scroll.height = 0
+            self.menu_scroll.opacity = 1; self.menu_scroll.disabled = False
+        except Exception: pass
 
     def _send_prompt(self, *a):
         try:
@@ -741,22 +758,18 @@ class AxiomUI(BoxLayout):
             if not clean: return
             low = clean.lower()
 
-            # license error → show on gate + save msg + clear license
             if any(k in low for k in ("invalid license", "verify error",
                                       "invalid license signature", "signature mismatch",
                                       "license invalid", "license rejected",
                                       "license verification failed")):
-                self._clear_saved_license()
                 hw = (self._hwid or "?")[:8]
                 self._show_license_gate(f"Invalid token for HWID {hw} — get a new one", ERR)
-                self._verifying = False; self._verify_start = 0
                 return
 
-            # confirmed success
             if "[+] license:" in low:
-                self._save_license(self._selected_tier, self._pending_token)
                 self._license_ok = True
-                self._verifying = False; self._verify_start = 0
+                self._verifying = False
+                self._verify_start = 0
 
             self._line_buf += clean
             lines = self._line_buf.split("\n")
@@ -769,43 +782,38 @@ class AxiomUI(BoxLayout):
         s = raw.strip()
         if not s: return
 
-        # license / hwid noise → skip
         if s.startswith("Enter License Token") or s.startswith("HWID:") or \
            s.startswith("[+] License:") or s.startswith("[!] License"):
             if "[+] License:" in s:
-                self._save_license(self._selected_tier, self._pending_token)
                 self._license_ok = True
-                self._verifying = False; self._verify_start = 0
+                self._verifying = False
+                self._verify_start = 0
             return
 
-        # live verify errors (while gate visible)
         if self._license_gate_visible and self._verifying:
             lw = s.lower()
             if any(k in lw for k in ("invalid", "error", "signature", "rejected",
                                      "denied", "failed", "missing", "no module")):
-                hw = (self._hwid or "?")[:8]
                 self.gate.set_busy(False)
                 self.gate.set_status(f"Failed: {s[:60]}", ERR)
-                self._verifying = False; self._verify_start = 0
+                self._verifying = False
+                self._verify_start = 0
                 return
 
         m = _MENU_SQ_RE.match(s) or _MENU_DOT_RE.match(s)
         if m:
             key = m.group(1); label = _NET_RE.sub("", m.group(2)).strip()
             lw = label.lower()
-            # filter hwid/license items
             if "hwid" in lw or "license" in lw:
                 if key in ("0", "Q", "q"):
                     self._menu_items.append((key, "Back"))
                     if len(self._menu_items) >= 2:
                         self._finalize_menu(list(self._menu_items)); self._menu_items = []
                 return
-            # duplicate key = new menu
             if any(k == key for k, _ in self._menu_items):
                 if len(self._menu_items) >= 2:
                     self._finalize_menu(list(self._menu_items)); self._menu_items = []
             self._menu_items.append((key, label))
-            # back/quit → immediate finalize
             if key in ("0", "Q", "q") or "back" in lw or "quit" in lw:
                 if len(self._menu_items) >= 2:
                     self._finalize_menu(list(self._menu_items)); self._menu_items = []
@@ -825,9 +833,7 @@ class AxiomUI(BoxLayout):
         if len(self._menu_items) >= 2:
             self._finalize_menu(list(self._menu_items)); self._menu_items = []
 
-        # non-menu text (e.g. "Locked", "Syncing GMT")
         if self._license_gate_visible:
-            # still in gate — show in status
             self.gate.set_status(s[:70], GOLD)
         else:
             self._show_notification(s[:70])
@@ -839,14 +845,23 @@ class AxiomUI(BoxLayout):
 
     # ---------------- tier execution ----------------
     def _start_tier(self, tier, token):
-        if self._run.is_set(): return
-        fn = TIER_MAP.get(tier)
-        if not fn:
-            self.gate.set_status("Unknown tier", ERR)
-            self.gate.set_busy(False)
-            self._verifying = False; self._verify_start = 0
-            return
-        threading.Thread(target=self._run_tier, args=(tier, fn, token), daemon=True).start()
+        try:
+            if self._run.is_set():
+                # try again shortly
+                Clock.schedule_once(lambda dt: self._start_tier(tier, token), 0.3)
+                return
+            fn = TIER_MAP.get(tier)
+            if not fn:
+                self.gate.set_status("Unknown tier", ERR)
+                self.gate.set_busy(False)
+                self._verifying = False; self._verify_start = 0
+                return
+            threading.Thread(target=self._run_tier, args=(tier, fn, token), daemon=True).start()
+        except Exception as e:
+            try:
+                self.gate.set_status(f"Start err: {str(e)[:50]}", ERR)
+                self.gate.set_busy(False)
+            except Exception: pass
 
     def _run_tier(self, tier, fn, token=None):
         _orig_expanduser = os.path.expanduser; _orig_home = os.environ.get("HOME")
@@ -887,7 +902,6 @@ class AxiomUI(BoxLayout):
                         spec.loader.exec_module(mod)
                     else:
                         if self._license_gate_visible:
-                            hw = (self._hwid or "?")[:8]
                             self.gate.set_busy(False)
                             self.gate.set_status(f"Import failed: {imp_err}"[:70], ERR)
                             self._verifying = False; self._verify_start = 0
@@ -970,17 +984,8 @@ class AxiomApp(App):
     def rebuild_ui(self, theme):
         try:
             self._save_theme(theme)
-            saved = None
-            try:
-                p = os.path.join(self.user_data_dir, ".axiom_license.txt")
-                if os.path.exists(p): saved = json.loads(open(p).read())
-            except Exception: pass
             self._container.clear_widgets()
-            new_ui = AxiomUI(theme=theme)
-            self._container.add_widget(new_ui)
-            if saved and saved.get("token"):
-                tier = saved.get("tier", "Free"); token = saved.get("token", "")
-                Clock.schedule_once(lambda dt: new_ui.verify_license(tier, token), 0.5)
+            self._container.add_widget(AxiomUI(theme=theme))
         except Exception: pass
 
 if __name__ == "__main__":
