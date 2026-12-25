@@ -1,6 +1,6 @@
 # main.py - AXIOM v24.7 Android Launcher
-# fixes: full multiprocessing stub, stable HWID, nicer UI
-import os, sys, io, json, threading, hashlib, random, traceback, types
+# fixes: signal.signal patch for non-main thread, full mp stub, stable HWID, UI
+import os, sys, io, json, threading, hashlib, random, traceback, types, signal
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.gridlayout import GridLayout
@@ -32,6 +32,57 @@ TIER_MAP = {
     "Ultimate": "Axiom_Ultimate_Generic_slim.py",
     "Custom":   "Axiom_Custom_Generic_slim.py",
 }
+
+# ---------------- android signal fix ----------------
+_MAIN_THREAD_IDENT = threading.main_thread().ident
+
+def _install_signal_patch():
+    """signal.signal() only works on the main thread. Make it a silent no-op elsewhere."""
+    _orig_signal = signal.signal
+    _orig_alarm = getattr(signal, "alarm", None)
+    _orig_setitimer = getattr(signal, "setitimer", None)
+    _orig_siginterrupt = getattr(signal, "siginterrupt", None)
+
+    def _safe_signal(signum, handler):
+        if threading.get_ident() != _MAIN_THREAD_IDENT:
+            return signal.SIG_DFL
+        try:
+            return _orig_signal(signum, handler)
+        except Exception:
+            return signal.SIG_DFL
+
+    def _safe_alarm(seconds):
+        if threading.get_ident() != _MAIN_THREAD_IDENT:
+            return 0
+        try:
+            return _orig_alarm(seconds)
+        except Exception:
+            return 0
+
+    def _safe_setitimer(which, seconds, interval=0.0):
+        if threading.get_ident() != _MAIN_THREAD_IDENT:
+            return (0.0, 0.0)
+        try:
+            return _orig_setitimer(which, seconds, interval)
+        except Exception:
+            return (0.0, 0.0)
+
+    def _safe_siginterrupt(signum, flag):
+        if threading.get_ident() != _MAIN_THREAD_IDENT:
+            return None
+        try:
+            return _orig_siginterrupt(signum, flag)
+        except Exception:
+            return None
+
+    signal.signal = _safe_signal
+    if _orig_alarm is not None:
+        signal.alarm = _safe_alarm
+    if _orig_setitimer is not None:
+        signal.setitimer = _safe_setitimer
+    if _orig_siginterrupt is not None:
+        signal.siginterrupt = _safe_siginterrupt
+
 
 # ---------------- android multiprocessing fix ----------------
 def _install_mp_stub():
@@ -321,8 +372,9 @@ class AxiomUI(BoxLayout):
             self._run = threading.Event()
             self._hwid = None
 
-            # نصب stub قبل از هر import احتمالی slim
+            # نصب پچ‌ها قبل از هر import احتمالی slim
             try:
+                _install_signal_patch()
                 _install_mp_stub()
             except Exception:
                 pass
@@ -479,8 +531,9 @@ class AxiomUI(BoxLayout):
             self._run.set()
             self._app(f"\n===== {tier} ({fn}) =====\n")
 
-            # stub مجدد قبل از import slim
+            # اعمال مجدد پچ‌ها قبل از import slim
             try:
+                _install_signal_patch()
                 _install_mp_stub()
             except Exception:
                 pass
