@@ -1,5 +1,5 @@
 [app]
-title = AXIOM
+title = Axiom wallet monster
 package.name = axiom_hunter
 package.domain = com.anth
 source.dir = .
