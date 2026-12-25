@@ -1,4 +1,4 @@
-# main.py - Axiom wallet monster v24.7 (verify fixed)
+# main.py - Axiom wallet monster v24.7 (final)
 import os, sys, io, json, threading, hashlib, random, traceback, types, signal, re, time
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
@@ -282,7 +282,7 @@ class LicenseGate(BoxLayout):
         super().__init__(orientation="vertical", padding=dp(16), spacing=dp(10), **kw)
         self.on_verify = on_verify
         self.selected_tier = "Free"
-        self._verify_guard = False
+        self._last_verify_ts = 0.0
         with self.canvas.before:
             Color(*CARD); self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
             Color(*ACCENT); self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=1.5)
@@ -358,10 +358,15 @@ class LicenseGate(BoxLayout):
             for t, b in self._tier_buttons.items(): b.set_selected(t == tier)
         except Exception: pass
     def _verify(self):
-        if self._verify_guard:
+        now = time.time()
+        last = getattr(self, "_last_verify_ts", 0.0)
+        if now - last < 0.6:
             return
-        self._verify_guard = True
-        Clock.schedule_once(lambda dt: setattr(self, '_verify_guard', False), 0.6)
+        self._last_verify_ts = now
+        try:
+            self.set_status("click received...", GOLD)
+        except Exception:
+            pass
         try:
             try: self.token_inp.focus = False
             except Exception: pass
@@ -381,7 +386,8 @@ class LicenseGate(BoxLayout):
             try:
                 self.set_status(f"Click err: {str(e)[:50]}", ERR)
                 self.set_busy(False)
-            except Exception: pass
+            except Exception:
+                pass
     def set_status(self, msg, color=DIM):
         try:
             self.status.text = msg; self.status.color = color
@@ -783,12 +789,20 @@ class AxiomUI(BoxLayout):
         s = raw.strip()
         if not s: return
 
+        # license noise → skip, EXCEPT "[!] License" which is a real error
         if s.startswith("Enter License Token") or s.startswith("HWID:") or \
-           s.startswith("[+] License:") or s.startswith("[!] License"):
+           s.startswith("[+] License:"):
             if "[+] License:" in s:
                 self._license_ok = True
                 self._verifying = False
                 self._verify_start = 0
+            return
+
+        if s.startswith("[!] License"):
+            self.gate.set_busy(False)
+            self.gate.set_status(s[:70], ERR)
+            self._verifying = False
+            self._verify_start = 0
             return
 
         if self._license_gate_visible and self._verifying:
