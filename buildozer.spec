@@ -22,6 +22,7 @@ android.archs = arm64-v8a
 android.allow_backup = True
 android.presplash_color = #0f1117
 icon.filename = %(source.dir)s/icon.png
+presplash.filename = %(source.dir)s/icon.png
 
 p4a.branch = v2024.01.21
 p4a.fork = kivy
