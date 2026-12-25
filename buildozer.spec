@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,png,jpg,json,txt
 version = 24.7
 
-requirements = python3,kivy==2.2.1,requests,urllib3,chardet,idna,base58,mnemonic,colorama,pycryptodome,coincurve
+requirements = python3,kivy==2.2.1,requests,urllib3,chardet,idna,base58,mnemonic,colorama,pycryptodome,coincurve==19.0.1
 
 orientation = portrait
 fullscreen = 0
@@ -21,9 +21,11 @@ android.sdk_path = /opt/android-sdk
 android.archs = arm64-v8a
 android.allow_backup = True
 android.presplash_color = #0f1117
-android.icon = %(source.dir)s/icon.png
 
-p4a.branch = v2024.01.21
+# کلید درست برای آیکون
+icon.filename = %(source.dir)s/icon.png
+
+p4a.branch = master
 p4a.fork = kivy
 
 [buildozer]
