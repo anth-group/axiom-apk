@@ -1,5 +1,5 @@
 # main.py - AXIOM v24.7 Android Launcher
-# fixes: multiprocessing sem_open stub, stable HWID, nicer UI
+# fixes: full multiprocessing stub, stable HWID, nicer UI
 import os, sys, io, json, threading, hashlib, random, traceback, types
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
@@ -35,66 +35,125 @@ TIER_MAP = {
 
 # ---------------- android multiprocessing fix ----------------
 def _install_mp_stub():
-    """Android has no working sem_open; stub multiprocessing.synchronize before slim imports it."""
-    try:
-        import multiprocessing.synchronize  # noqa: F401
-        return False
-    except Exception:
-        pass
+    """Android has no working sem_open. Replace multiprocessing primitives with threading equivalents."""
+    import queue as _queue
 
     fake_sync = types.ModuleType("multiprocessing.synchronize")
 
-    class _Dummy:
+    class SemLock:
         def __init__(self, *a, **k): pass
         def acquire(self, *a, **k): return True
         def release(self): pass
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def wait(self, *a, **k): return True
-        def notify(self, *a, **k): pass
-        def notify_all(self, *a, **k): pass
 
-    for n in ("SemLock", "Lock", "RLock", "BoundedSemaphore",
-              "Semaphore", "Condition", "Event", "Barrier"):
-        setattr(fake_sync, n, _Dummy)
+    fake_sync.SemLock = SemLock
+    fake_sync.Lock = threading.Lock
+    fake_sync.RLock = threading.RLock
+    fake_sync.Semaphore = threading.Semaphore
+    fake_sync.BoundedSemaphore = threading.BoundedSemaphore
+    fake_sync.Event = threading.Event
+    fake_sync.Condition = threading.Condition
+    try:
+        fake_sync.Barrier = threading.Barrier
+    except Exception:
+        class _Barrier:
+            def __init__(self, *a, **k): pass
+            def wait(self, *a, **k): return 0
+        fake_sync.Barrier = _Barrier
 
     sys.modules["multiprocessing.synchronize"] = fake_sync
+
+    class _Queue(_queue.Queue):
+        def close(self): pass
+        def join_thread(self): pass
+        def cancel_join_thread(self): pass
+
+    class _Process(threading.Thread):
+        def __init__(self, group=None, target=None, name=None, args=(), kwargs=None, daemon=None):
+            super().__init__(target=target, name=name, args=args, kwargs=kwargs or {}, daemon=daemon)
+            self._target = target
+            self._args = args
+            self._kwargs = kwargs or {}
+        def run(self):
+            if self._target:
+                self._target(*self._args, **self._kwargs)
+        def terminate(self):
+            pass
+        @property
+        def pid(self):
+            return self.ident
+
+    class _SharedValue:
+        def __init__(self, value=0):
+            self.value = value
+        def get_lock(self):
+            return threading.Lock()
+        def get_obj(self):
+            return self
+
+    class _SharedArray(list):
+        def __init__(self, size_or_initializer):
+            if isinstance(size_or_initializer, int):
+                super().__init__([0] * size_or_initializer)
+            else:
+                super().__init__(size_or_initializer)
+        def get_lock(self):
+            return threading.Lock()
+        def get_obj(self):
+            return self
+
     try:
         import multiprocessing as mp
         mp.synchronize = fake_sync
+        mp.Lock = threading.Lock
+        mp.RLock = threading.RLock
+        mp.Semaphore = threading.Semaphore
+        mp.BoundedSemaphore = threading.BoundedSemaphore
+        mp.Event = threading.Event
+        mp.Condition = threading.Condition
+        if hasattr(fake_sync, "Barrier"):
+            mp.Barrier = fake_sync.Barrier
+        mp.Queue = _Queue
+        mp.SimpleQueue = _Queue
+        mp.JoinableQueue = _Queue
+        mp.Process = _Process
+        mp.current_process = threading.current_thread
+        mp.active_children = lambda: []
+        mp.cpu_count = lambda: os.cpu_count() or 1
+        mp.Value = lambda typecode, value=0, lock=True: _SharedValue(value)
+        mp.Array = lambda typecode, size_or_initializer, lock=True: _SharedArray(size_or_initializer)
+        mp.freeze_support = lambda: None
+        mp.set_start_method = lambda *a, **k: None
+        mp.get_start_method = lambda *a, **k: "fork"
+    except Exception:
+        pass
+
+    try:
+        fake_pool = types.ModuleType("multiprocessing.pool")
+        class _FakePool:
+            def __init__(self, *a, **k): pass
+            def map(self, fn, iterable, *a, **k): return [fn(x) for x in iterable]
+            def imap(self, fn, iterable, *a, **k): return map(fn, iterable)
+            def imap_unordered(self, fn, iterable, *a, **k): return map(fn, iterable)
+            def starmap(self, fn, iterable, *a, **k): return [fn(*x) for x in iterable]
+            def apply(self, fn, args=(), kwds=None): return fn(*args, **(kwds or {}))
+            def apply_async(self, fn, args=(), kwds=None, callback=None):
+                r = fn(*args, **(kwds or {}))
+                if callback:
+                    callback(r)
+                return types.SimpleNamespace(get=lambda timeout=None: r, ready=lambda: True)
+            def close(self): pass
+            def join(self): pass
+            def terminate(self): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        fake_pool.Pool = _FakePool
+        fake_pool.ThreadPool = _FakePool
+        sys.modules["multiprocessing.pool"] = fake_pool
     except Exception:
         pass
     return True
-
-
-def _install_multiprocessing_fallback():
-    """If even importing multiprocessing.pool fails, provide minimal stubs."""
-    try:
-        import multiprocessing.pool  # noqa: F401
-        return
-    except Exception:
-        pass
-
-    fake_pool = types.ModuleType("multiprocessing.pool")
-    class _FakePool:
-        def __init__(self, *a, **k): pass
-        def map(self, fn, iterable, *a, **k): return [fn(x) for x in iterable]
-        def imap(self, fn, iterable, *a, **k): return map(fn, iterable)
-        def starmap(self, fn, iterable, *a, **k): return [fn(*x) for x in iterable]
-        def apply(self, fn, args=(), kwds=None): return fn(*args, **(kwds or {}))
-        def apply_async(self, fn, args=(), kwds=None, callback=None):
-            r = fn(*args, **(kwds or {}))
-            if callback: callback(r)
-            return types.SimpleNamespace(get=lambda timeout=None: r, ready=lambda: True)
-        def close(self): pass
-        def join(self): pass
-        def terminate(self): pass
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-
-    fake_pool.Pool = _FakePool
-    fake_pool.ThreadPool = _FakePool
-    sys.modules["multiprocessing.pool"] = fake_pool
 
 
 # ---------------- io bridge ----------------
@@ -197,8 +256,6 @@ class AxiomUI(BoxLayout):
             self.add_widget(header)
 
             # accent line
-            with self.canvas.before:
-                pass
             line_box = BoxLayout(size_hint_y=None, height=dp(2))
             with line_box.canvas.before:
                 Color(*ACCENT)
@@ -267,7 +324,6 @@ class AxiomUI(BoxLayout):
             # نصب stub قبل از هر import احتمالی slim
             try:
                 _install_mp_stub()
-                _install_multiprocessing_fallback()
             except Exception:
                 pass
 
@@ -426,7 +482,6 @@ class AxiomUI(BoxLayout):
             # stub مجدد قبل از import slim
             try:
                 _install_mp_stub()
-                _install_multiprocessing_fallback()
             except Exception:
                 pass
 
