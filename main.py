@@ -1,4 +1,4 @@
-# main.py - AXIOM v24.7 Android Launcher (crash-safe)
+# main.py - AXIOM v24.7 Android Launcher (crash-safe + import_module)
 import os, sys, io, json, threading, hashlib, random, traceback
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
@@ -98,7 +98,6 @@ class AxiomUI(BoxLayout):
             self._run=threading.Event()
             self._hwid=None
 
-            # به تعویق انداختن کارهای وابسته به App تا بعد از راه‌اندازی کامل
             Clock.schedule_once(self._post_start, 0.3)
             Clock.schedule_interval(lambda dt:self._check_lic(), 5)
         except Exception:
@@ -229,12 +228,33 @@ class AxiomUI(BoxLayout):
             self._stdout=sys.stdout; sys.stdout=_Stream(self._app)
             self._stdin=sys.stdin; sys.stdin=self._bridge; self._stdin_replaced=True
             try:
-                import importlib.util
-                path=os.path.join(os.path.dirname(os.path.abspath(__file__)),fn)
-                if not os.path.isfile(path):
-                    self._app(f"[!] file not found: {fn}\n"); return
-                spec=importlib.util.spec_from_file_location("ax_slim",path)
-                mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+                import importlib
+                modname = fn[:-3] if fn.endswith(".py") else fn
+                mod = None
+                try:
+                    mod = importlib.import_module(modname)
+                except Exception as imp_err:
+                    # fallback: تلاش برای لود از فایل واقعی (برای تست روی دسکتاپ)
+                    import importlib.util
+                    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), fn)
+                    if os.path.isfile(path):
+                        spec = importlib.util.spec_from_file_location("ax_slim", path)
+                        mod = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(mod)
+                    else:
+                        # هر دو راه شکست خورد -> خطا رو گزارش کن
+                        self._app(f"[!] import failed: {imp_err}\n")
+                        self._app(f"[!] tried module '{modname}' and file '{path}'\n")
+                        # لیست فایل‌های موجود در کنار main.py برای دیباگ
+                        try:
+                            here = os.path.dirname(os.path.abspath(__file__))
+                            self._app(f"[*] dir listing ({here}):\n")
+                            for f in sorted(os.listdir(here)):
+                                self._app(f"    {f}\n")
+                        except Exception as le:
+                            self._app(f"[!] listdir failed: {le}\n")
+                        return
+
                 ran=False
                 for e in ("main","run","start"):
                     f=getattr(mod,e,None)
