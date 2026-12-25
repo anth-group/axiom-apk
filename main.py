@@ -1,4 +1,4 @@
-# main.py - AXIOM v24.7 Android Launcher (crash-safe + import_module)
+# main.py - AXIOM v24.7 Android Launcher (stable HWID + crash-safe)
 import os, sys, io, json, threading, hashlib, random, traceback
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
@@ -112,6 +112,14 @@ class AxiomUI(BoxLayout):
     def _post_start(self, dt):
         try:
             self._hwid = self._ensure_hwid()
+            # HOME را از همان ابتدا به مسیر دائمی اپ ست می‌کنیم
+            udir = self._udir()
+            try:
+                os.makedirs(udir, exist_ok=True)
+            except Exception:
+                pass
+            os.environ["HOME"] = udir
+            os.environ["AXIOM_HWID"] = self._hwid or ""
         except Exception:
             self._hwid = "UNKNOWN"
         try:
@@ -134,7 +142,9 @@ class AxiomUI(BoxLayout):
         p=os.path.join(udir,".axiom_hwid")
         if os.path.exists(p):
             try:
-                return open(p).read().strip().upper()
+                v = open(p).read().strip().upper()
+                if v:
+                    return v
             except Exception:
                 pass
         aid=None
@@ -222,9 +232,29 @@ class AxiomUI(BoxLayout):
             self._app("[!] launch error:\n"+traceback.format_exc())
 
     def _run_tier(self,tier,fn):
+        _orig_expanduser = os.path.expanduser
+        _orig_home = os.environ.get("HOME")
         try:
             self._run.set()
             self._app(f"\n===== {tier} ({fn}) =====\n")
+
+            # --- مهم: هدایت ~ به مسیر دائمی اپ تا HWID و لایسنس ثابت بمونن ---
+            udir = self._udir()
+            try:
+                os.makedirs(udir, exist_ok=True)
+            except Exception:
+                pass
+            os.environ["HOME"] = udir
+            if self._hwid:
+                os.environ["AXIOM_HWID"] = self._hwid
+            def _expanduser(p):
+                if p == "~":
+                    return udir
+                if isinstance(p, str) and p.startswith("~/"):
+                    return os.path.join(udir, p[2:])
+                return _orig_expanduser(p)
+            os.path.expanduser = _expanduser
+
             self._stdout=sys.stdout; sys.stdout=_Stream(self._app)
             self._stdin=sys.stdin; sys.stdin=self._bridge; self._stdin_replaced=True
             try:
@@ -234,7 +264,6 @@ class AxiomUI(BoxLayout):
                 try:
                     mod = importlib.import_module(modname)
                 except Exception as imp_err:
-                    # fallback: تلاش برای لود از فایل واقعی (برای تست روی دسکتاپ)
                     import importlib.util
                     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), fn)
                     if os.path.isfile(path):
@@ -242,10 +271,8 @@ class AxiomUI(BoxLayout):
                         mod = importlib.util.module_from_spec(spec)
                         spec.loader.exec_module(mod)
                     else:
-                        # هر دو راه شکست خورد -> خطا رو گزارش کن
                         self._app(f"[!] import failed: {imp_err}\n")
                         self._app(f"[!] tried module '{modname}' and file '{path}'\n")
-                        # لیست فایل‌های موجود در کنار main.py برای دیباگ
                         try:
                             here = os.path.dirname(os.path.abspath(__file__))
                             self._app(f"[*] dir listing ({here}):\n")
@@ -273,6 +300,14 @@ class AxiomUI(BoxLayout):
         except Exception:
             self._app("[!] runner fatal:\n"+traceback.format_exc())
         finally:
+            try:
+                os.path.expanduser = _orig_expanduser
+                if _orig_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = _orig_home
+            except Exception:
+                pass
             self._run.clear()
 
     def stop(self):
