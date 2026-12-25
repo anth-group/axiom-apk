@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,png,jpg,json,txt
 version = 24.7
 
-requirements = python3,kivy==2.2.1,requests,urllib3,chardet,idna,base58,mnemonic,colorama
+requirements = python3,kivy==2.2.1,requests,urllib3,chardet,idna,base58,mnemonic,colorama,pycryptodome,coincurve
 
 orientation = portrait
 fullscreen = 0
@@ -21,6 +21,7 @@ android.sdk_path = /opt/android-sdk
 android.archs = arm64-v8a
 android.allow_backup = True
 android.presplash_color = #0f1117
+android.icon = %(source.dir)s/icon.png
 
 p4a.branch = v2024.01.21
 p4a.fork = kivy
