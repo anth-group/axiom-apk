@@ -203,11 +203,12 @@ class _InputBridge(io.TextIOBase):
 
 # ---------------- widgets ----------------
 class GlassButton(Button):
-    def __init__(self, tint=ACCENT, radius=dp(12), selected=False, **kw):
+    def __init__(self, tint=ACCENT, radius=dp(12), selected=False, text_color=None, **kw):
         super().__init__(**kw)
         self.background_normal = ""
         self.background_color = (0, 0, 0, 0)
-        self.color = FG
+        self._text_color = text_color if text_color is not None else FG
+        self.color = self._text_color
         self._tint = tint; self._radius = radius; self._selected = selected
         self.halign = "center"; self.valign = "middle"
         with self.canvas.before:
@@ -229,7 +230,7 @@ class GlassButton(Button):
         if self.disabled:
             self._c_bg.rgba = (1, 1, 1, 0.03)
             self._c_bd.rgba = (self._tint[0], self._tint[1], self._tint[2], 0.20)
-            self.color = (FG[0], FG[1], FG[2], 0.45)
+            self.color = (self._text_color[0], self._text_color[1], self._text_color[2], 0.45)
             return
         if self._selected:
             self._c_bg.rgba = (self._tint[0], self._tint[1], self._tint[2], 0.18)
@@ -237,7 +238,7 @@ class GlassButton(Button):
         else:
             self._c_bg.rgba = (1, 1, 1, 0.07)
             self._c_bd.rgba = (self._tint[0], self._tint[1], self._tint[2], 0.45)
-        self.color = FG
+        self.color = self._text_color
     def set_selected(self, sel):
         self._selected = sel; self._apply_visual()
     def set_disabled(self, d):
@@ -431,8 +432,8 @@ class AxiomUI(BoxLayout):
         home_btn = GlassButton(text="HOME", font_size=dp(12), bold=True, size_hint_x=1, tint=ACCENT2)
         home_btn.bind(on_press=lambda x: self._nav_home())
         nav.add_widget(home_btn)
-        send_btn = GlassButton(text="SEND", font_size=db if False else dp(12), bold=True, size_hint_x=1,
-                               tint=ACCENT, text_color=(0.05,0.05,0.05,1))
+        send_btn = GlassButton(text="SEND", font_size=dp(12), bold=True, size_hint_x=1,
+                               tint=ACCENT, text_color=(0.05, 0.05, 0.05, 1))
         send_btn.bind(on_press=lambda x: self._send_prompt(self.prompt_inp))
         nav.add_widget(send_btn)
         self.app_layer.add_widget(nav)
@@ -562,7 +563,6 @@ class AxiomUI(BoxLayout):
     def _on_menu_choice(self, key):
         try:
             self._bridge.feed(str(key))
-            # لا پاک کردن گرید — فقط غیرفعال تا خروجی جدید برسه
             self._set_menu_buttons(False)
             Clock.schedule_once(lambda dt: self._set_menu_buttons(True), 5)
         except Exception: pass
@@ -624,14 +624,12 @@ class AxiomUI(BoxLayout):
             if not clean: return
             low = clean.lower()
 
-            # فقط خطاهای واقعی لایسنس روی گیت نمایش داده شوند
             if any(k in low for k in ("invalid license","verify error","invalid license signature",
                                       "signature mismatch","license invalid","license rejected")):
                 self._clear_saved_license()
                 self._show_license_gate("Invalid license", ERR)
                 return
 
-            # اگه لایسنس تایید شد، verifying خاموش
             if "[+] license:" in low:
                 self._license_ok = True
                 self._verifying = False
@@ -647,7 +645,6 @@ class AxiomUI(BoxLayout):
         s = raw.strip()
         if not s: return
 
-        # نویز لایسنس/HWID — نادیده
         low = s.lower()
         if s.startswith("Enter License Token") or s.startswith("HWID:") or \
            s.startswith("[+] License:") or s.startswith("[!] License"):
@@ -655,7 +652,6 @@ class AxiomUI(BoxLayout):
                 self._license_ok = True; self._verifying = False
             return
 
-        # وقتی verification در جریانه، فقط خطای واقعی لایسنس باعث stop می‌شه
         if self._license_gate_visible and self._verifying:
             if any(k in low for k in ("invalid license","verify error","signature mismatch",
                                       "license rejected","license invalid")):
@@ -667,19 +663,16 @@ class AxiomUI(BoxLayout):
         if m:
             key = m.group(1); label = _NET_RE.sub("", m.group(2)).strip()
             low_label = label.lower()
-            # فیلتر HWID/License
             if "hwid" in low_label or "license" in low_label:
                 if key in ("0","Q","q"):
                     self._menu_items.append((key, "Back"))
                     if len(self._menu_items) >= 2:
                         self._finalize_menu(list(self._menu_items)); self._menu_items = []
                 return
-            # کلید تکراری = منوی جدید
             if any(k == key for k,_ in self._menu_items):
                 if len(self._menu_items) >= 2:
                     self._finalize_menu(list(self._menu_items)); self._menu_items = []
             self._menu_items.append((key, label))
-            # اگه Back/Quit دید، فوراً commit
             if key in ("0","Q","q") or "back" in low_label or "quit" in low_label:
                 if len(self._menu_items) >= 2:
                     self._finalize_menu(list(self._menu_items)); self._menu_items = []
