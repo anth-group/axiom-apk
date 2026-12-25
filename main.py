@@ -318,8 +318,10 @@ class LicenseGate(BoxLayout):
             self._tier_buttons[t] = b
         self.add_widget(grid)
 
+        # token + verify SAME ROW (so keyboard never covers verify)
+        token_row = BoxLayout(size_hint_y=None, height=dp(56), spacing=dp(6))
         token_card = Card(orientation="vertical", bg=INPUT_BG, padding=dp(6),
-                          size_hint_y=None, height=dp(56))
+                          size_hint_x=0.66)
         self.token_inp = TextInput(hint_text="License token...", multiline=False,
                                    background_color=(0, 0, 0, 0),
                                    foreground_color=FG, cursor_color=ACCENT,
@@ -327,18 +329,19 @@ class LicenseGate(BoxLayout):
                                    font_size=dp(13))
         self.token_inp.bind(on_text_validate=lambda x: self._verify())
         token_card.add_widget(self.token_inp)
-        self.add_widget(token_card)
+        token_row.add_widget(token_card)
+
+        self.verify_btn = GlassButton(text="VERIFY", font_size=dp(13), bold=True,
+                                      size_hint_x=0.34, tint=OK)
+        self.verify_btn.bind(on_press=lambda x: self._verify())
+        token_row.add_widget(self.verify_btn)
+        self.add_widget(token_row)
 
         self.status = Label(text="", font_size=dp(12), color=DIM,
                             size_hint_y=None, height=dp(36),
                             halign="center", valign="middle")
         self.status.bind(size=lambda l, *a: setattr(l, "text_size", l.size))
         self.add_widget(self.status)
-
-        self.verify_btn = GlassButton(text="VERIFY", font_size=dp(14), bold=True,
-                                      size_hint_y=None, height=dp(46), tint=OK)
-        self.verify_btn.bind(on_press=lambda x: self._verify())
-        self.add_widget(self.verify_btn)
 
     def _sync(self, *a):
         self._bg.pos = self.pos; self._bg.size = self.size
@@ -433,7 +436,7 @@ class AxiomUI(BoxLayout):
             self.license_layer = FloatLayout(size_hint_y=1)
             self.gate = LicenseGate(on_verify=self.verify_license,
                                     size_hint=(None, None),
-                                    size=(dp(380), dp(560)),
+                                    size=(dp(380), dp(540)),
                                     pos_hint={"center_x": 0.5, "center_y": 0.5})
             self.license_layer.add_widget(self.gate)
             self.add_widget(self.license_layer)
@@ -789,7 +792,6 @@ class AxiomUI(BoxLayout):
         s = raw.strip()
         if not s: return
 
-        # license noise → skip, EXCEPT "[!] License" which is a real error
         if s.startswith("Enter License Token") or s.startswith("HWID:") or \
            s.startswith("[+] License:"):
             if "[+] License:" in s:
@@ -848,10 +850,11 @@ class AxiomUI(BoxLayout):
         if len(self._menu_items) >= 2:
             self._finalize_menu(list(self._menu_items)); self._menu_items = []
 
+        # any non-menu output after login → open console so user sees it
         if self._license_gate_visible:
             self.gate.set_status(s[:70], GOLD)
         else:
-            self._show_notification(s[:70])
+            self._show_console_line(raw)
 
     def _finalize_menu(self, items):
         if self._license_gate_visible:
@@ -947,6 +950,12 @@ class AxiomUI(BoxLayout):
         except Exception: pass
 
 class AxiomApp(App):
+    def on_start(self):
+        try:
+            Window.softinput_mode = 'pan'
+        except Exception:
+            pass
+
     def build(self):
         try:
             Window.clearcolor = BG
