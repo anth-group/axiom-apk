@@ -1,6 +1,8 @@
-# main.py - AXIOM v24.7 Android Launcher
-# - license gate shows HWID (copyable) + live status/errors
-# - glass menu buttons, no numbers, console only during execution
+# main.py - Axiom wallet monster v24.7 Android Launcher
+# - top header with version + A.N.T.H GROUP
+# - centered tagline ALL RIGHTS RECEIVED 2027
+# - nav bar (BACK / HOME / SEND) inside console
+# - glass menu buttons, license gate with HWID copy
 # - ANSI stripping, signal + multiprocessing patches, stable HWID
 import os, sys, io, json, threading, hashlib, random, traceback, types, signal, re
 from kivy.app import App
@@ -23,9 +25,11 @@ CARD    = (0.075, 0.085, 0.110, 1)
 FG      = (0.93, 0.94, 0.97, 1)
 DIM     = (0.55, 0.58, 0.64, 1)
 ACCENT  = (1.00, 0.48, 0.12, 1)
+ACCENT2 = (1.00, 0.70, 0.30, 1)
 OK      = (0.30, 0.85, 0.45, 1)
 ERR     = (0.95, 0.35, 0.35, 1)
 BORDER  = (0.18, 0.20, 0.27, 1)
+GOLD    = (1.00, 0.80, 0.35, 1)
 
 TIER_MAP = {
     "Free":     "Axiom_Free_Generic_slim.py",
@@ -323,7 +327,6 @@ class LicenseGate(BoxLayout):
         hwid_row.add_widget(self.copy_btn)
         self.add_widget(hwid_row)
 
-        # tier buttons
         grid = GridLayout(cols=2, spacing=dp(8), size_hint_y=None)
         grid.bind(minimum_height=grid.setter("height"))
         self._tier_buttons = {}
@@ -335,7 +338,6 @@ class LicenseGate(BoxLayout):
             self._tier_buttons[t] = b
         self.add_widget(grid)
 
-        # token input
         token_card = Card(orientation="vertical", bg=(0.05, 0.06, 0.08, 1),
                           padding=dp(6), size_hint_y=None, height=dp(56))
         self.token_inp = TextInput(
@@ -418,6 +420,8 @@ class AxiomUI(BoxLayout):
             self._menu_items = []
             self._console_visible = False
             self._verifying = False
+            self._last_menu_key = None
+            self._menu_stack = []
 
             try:
                 _install_signal_patch()
@@ -448,32 +452,46 @@ class AxiomUI(BoxLayout):
             self.add_widget(self.out)
 
     def _build_app_layer(self):
-        header = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(8))
+        # header: title + version on top, group name below
+        hdr = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(78),
+                        spacing=dp(2))
+        top = BoxLayout(size_hint_y=None, height=dp(38))
         title = Label(text="[b]AXIOM[/b]  [color=#ffb060]v24.7[/color]",
                       markup=True, font_size=dp(22), color=ACCENT,
                       halign="left", valign="middle")
         title.bind(size=lambda l, *a: setattr(l, "text_size", l.size))
-        header.add_widget(title)
+        top.add_widget(title)
         self.lic = Label(text="License: ...", font_size=dp(12), color=DIM,
                          halign="right", valign="middle", size_hint_x=0.55)
         self.lic.bind(size=lambda l, *a: setattr(l, "text_size", l.size))
-        header.add_widget(self.lic)
-        self.app_layer.add_widget(header)
+        top.add_widget(self.lic)
+        hdr.add_widget(top)
 
+        grp = Label(text="A.N.T.H GROUP  ·  ALL RIGHTS RECEIVED 2027",
+                    font_size=dp(11), color=GOLD,
+                    halign="center", valign="middle", size_hint_y=None, height=dp(20))
+        grp.bind(size=lambda l, *a: setattr(l, "text_size", l.size))
+        hdr.add_widget(grp)
+
+        self.app_layer.add_widget(hdr)
+
+        # decorative gold line
         line_box = BoxLayout(size_hint_y=None, height=dp(2))
         with line_box.canvas.before:
-            Color(*ACCENT)
+            Color(*GOLD)
             self._accent = Rectangle(pos=line_box.pos, size=line_box.size)
         line_box.bind(pos=lambda l, *a: setattr(self._accent, "pos", l.pos),
                       size=lambda l, *a: setattr(self._accent, "size", l.size))
         self.app_layer.add_widget(line_box)
 
+        # menu area (glass grid)
         self.menu_scroll = ScrollView(size_hint_y=1, do_scroll_x=False, bar_width=dp(3))
         self.menu_grid = GridLayout(cols=2, spacing=dp(10), size_hint_y=None, padding=dp(4))
         self.menu_grid.bind(minimum_height=self.menu_grid.setter("height"))
         self.menu_scroll.add_widget(self.menu_grid)
         self.app_layer.add_widget(self.menu_scroll)
 
+        # console card
         self.console_card = Card(orientation="vertical", bg=CARD, padding=dp(8),
                                  spacing=dp(6), size_hint_y=None, height=0,
                                  opacity=0, disabled=True)
@@ -487,6 +505,7 @@ class AxiomUI(BoxLayout):
         )
         self.console_card.add_widget(self.console_out)
 
+        # input row
         input_row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(6))
         self.prompt_inp = TextInput(
             hint_text="input...", multiline=False,
@@ -496,13 +515,27 @@ class AxiomUI(BoxLayout):
         )
         self.prompt_inp.bind(on_text_validate=self._send_prompt)
         input_row.add_widget(self.prompt_inp)
-        send_btn = GlassButton(text="SEND", size_hint_x=None, width=dp(72),
-                               font_size=dp(13), bold=True, tint=ACCENT,
-                               text_color=(0.05, 0.05, 0.05, 1))
-        send_btn.bind(on_press=lambda x: self._send_prompt(self.prompt_inp))
-        input_row.add_widget(send_btn)
         self.console_card.add_widget(input_row)
 
+        # nav row: BACK / HOME / SEND
+        nav = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(6))
+        back_btn = GlassButton(text="BACK", font_size=dp(12), bold=True,
+                               size_hint_x=1, tint=ACCENT2)
+        back_btn.bind(on_press=lambda x: self._nav_back())
+        nav.add_widget(back_btn)
+
+        home_btn = GlassButton(text="HOME", font_size=dp(12), bold=True,
+                               size_hint_x=1, tint=ACCENT2)
+        home_btn.bind(on_press=lambda x: self._nav_home())
+        nav.add_widget(home_btn)
+
+        send_btn = GlassButton(text="SEND", font_size=dp(12), bold=True,
+                               size_hint_x=1, tint=ACCENT,
+                               text_color=(0.05, 0.05, 0.05, 1))
+        send_btn.bind(on_press=lambda x: self._send_prompt(self.prompt_inp))
+        nav.add_widget(send_btn)
+
+        self.console_card.add_widget(nav)
         self.app_layer.add_widget(self.console_card)
 
         self.stop_btn = GlassButton(text="STOP", size_hint_y=None, height=dp(40),
@@ -621,6 +654,7 @@ class AxiomUI(BoxLayout):
         self._console_visible = False
         self._line_buf = ""
         self._menu_items = []
+        self._menu_stack = []
 
     def _hide_license_gate(self):
         self._license_gate_visible = False
@@ -653,6 +687,7 @@ class AxiomUI(BoxLayout):
     # ---------------- menu / console ----------------
     def _show_menu(self, items):
         self._hide_console()
+        self._menu_stack.append(list(items))
         self.menu_grid.clear_widgets()
         for key, label in items:
             txt = (label or "").strip()
@@ -668,7 +703,31 @@ class AxiomUI(BoxLayout):
 
     def _on_menu_choice(self, key):
         try:
+            self._last_menu_key = str(key)
             self._bridge.feed(str(key))
+            self.menu_grid.clear_widgets()
+            lbl = Label(text="...", color=DIM, font_size=dp(14),
+                        size_hint_y=None, height=dp(80))
+            self.menu_grid.add_widget(lbl)
+        except Exception:
+            pass
+
+    def _nav_back(self):
+        try:
+            self._bridge.feed("0")
+            self._menu_items = []
+            self.menu_grid.clear_widgets()
+            lbl = Label(text="...", color=DIM, font_size=dp(14),
+                        size_hint_y=None, height=dp(80))
+            self.menu_grid.add_widget(lbl)
+        except Exception:
+            pass
+
+    def _nav_home(self):
+        try:
+            self._bridge.feed("Q")
+            self._menu_items = []
+            self._menu_stack = []
             self.menu_grid.clear_widgets()
             lbl = Label(text="...", color=DIM, font_size=dp(14),
                         size_hint_y=None, height=dp(80))
@@ -739,6 +798,15 @@ class AxiomUI(BoxLayout):
                 self._show_license_gate("Invalid license", ERR)
                 return
 
+            # in-slim crash lines surfacing while verifying
+            if self._license_gate_visible and self._verifying:
+                for pat in ("[!] error:", "name '", "is not defined", "traceback", "no module named", "import failed", "patch #"):
+                    if pat in low:
+                        self.gate.set_busy(False)
+                        self.gate.set_status(clean.strip().splitlines()[0][:70], ERR)
+                        self._verifying = False
+                        return
+
             self._line_buf += clean
             lines = self._line_buf.split("\n")
             self._line_buf = lines.pop() if lines else ""
@@ -752,19 +820,16 @@ class AxiomUI(BoxLayout):
         if not s:
             return
 
-        # license / hwid noise — skip
         if s.startswith("Enter License Token") or s.startswith("HWID:") or s.startswith("[+] License:") or s.startswith("[!] License"):
             if "[+] License:" in s:
                 self._license_ok = True
             return
 
-        # live verification errors while gate visible
         if self._license_gate_visible and self._verifying:
             low = s.lower()
-            if any(k in low for k in ("exception", "traceback", "import failed", "no module named", "error:", "[!]")):
-                # try to give a readable one-liner
+            if any(k in low for k in ("error", "exception", "traceback", "import failed", "no module named", "patch #", "not defined")):
                 self.gate.set_busy(False)
-                self.gate.set_status(s[:64], ERR)
+                self.gate.set_status(s[:70], ERR)
                 self._verifying = False
                 return
 
@@ -875,7 +940,6 @@ class AxiomUI(BoxLayout):
                 if not ran:
                     pass
             except SystemExit:
-                # slim ended; if still verifying, treat as failure
                 if self._verifying:
                     self.gate.set_busy(False)
                     self.gate.set_status("License rejected", ERR)
@@ -916,7 +980,7 @@ class AxiomApp(App):
     def build(self):
         try:
             Window.clearcolor = BG
-            self.title = "AXIOM"
+            self.title = "Axiom wallet monster"
             return AxiomUI()
         except Exception:
             lbl = Label(text="FATAL:\n" + traceback.format_exc(),
