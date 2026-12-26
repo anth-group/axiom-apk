@@ -467,7 +467,7 @@ class LicenseGate(BoxLayout):
             background_color=(0, 0, 0, 0), foreground_color=FG,
             cursor_color=ACCENT, hint_text_color=(DIM[0], DIM[1], DIM[2], 1),
             font_size=dp(13),
-            focus_on_touch=True, keyboard_suggestions=False,
+            keyboard_suggestions=False,
             input_type='text', write_tab=False,
         )
         self.token_inp.bind(on_text_validate=lambda x: self._verify())
@@ -526,7 +526,6 @@ class LicenseGate(BoxLayout):
     def _on_token_focus(self, inst, val):
         if val:
             try:
-                # اجبار کیبورد به باز شدن روی اندروید
                 Window.show_keyboard()
                 Clock.schedule_once(lambda dt: Window.show_keyboard(), 0.1)
             except Exception:
@@ -557,18 +556,15 @@ class LicenseGate(BoxLayout):
         try:
             if not text:
                 return None
-            # Try JWT-like pattern
             m = _TOKEN_RE.search(text)
             if m:
                 return m.group(0).strip()
-            # Fallback: longest line, if it looks like a token
             lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
             if not lines:
                 return None
             cand = max(lines, key=len)
             if len(cand) >= 40 and " " not in cand:
                 return cand
-            # Token: line
             for i, ln in enumerate(lines):
                 if ln.lower().startswith("token:"):
                     rest = ln[len("token:"):].strip()
@@ -582,7 +578,6 @@ class LicenseGate(BoxLayout):
 
     def _open_file_chooser(self):
         try:
-            # Try user_data_dir, then /sdcard, then /sdcard/Download
             paths = []
             try:
                 paths.append(App.get_running_app().user_data_dir)
@@ -645,13 +640,11 @@ class LicenseGate(BoxLayout):
             if not token:
                 self.set_status("No token found in file", ERR)
                 return
-            # try to detect HWID & remaining days for display
             m_hwid = re.search(r'HWID[:\s]+([0-9A-Fa-f]{6,})', content)
             m_exp = re.search(r'Expires[:\s]+(.+)', content)
             hw_msg = f" | HWID: {m_hwid.group(1).upper()}" if m_hwid else ""
             exp_msg = f" | {m_exp.group(1).strip()}" if m_exp else ""
             self.token_inp.text = token
-            # parse tier from file
             try:
                 m_tier = re.search(r'Tier[:\s]+(\w+)', content)
                 if m_tier:
@@ -824,7 +817,7 @@ class AxiomUI(BoxLayout):
                                     foreground_color=FG, cursor_color=ACCENT,
                                     hint_text_color=(DIM[0], DIM[1], DIM[2], 1),
                                     font_size=dp(13),
-                                    focus_on_touch=True, input_type='text')
+                                    input_type='text')
         self.prompt_inp.bind(on_text_validate=self._send_prompt)
         self.prompt_inp.bind(focus=self._on_prompt_focus)
         input_row.add_widget(self.prompt_inp)
@@ -1373,7 +1366,6 @@ class AxiomApp(App):
     def on_start(self):
         try:
             Window.softinput_mode = 'pan'
-            Window.softinput_mode = 'below_target'
         except Exception:
             pass
 
