@@ -1,5 +1,5 @@
-# main.py - Axiom wallet monster v24.7 (final)
-import os, sys, io, json, threading, hashlib, random, traceback, types, signal, re, time
+# main.py - Axiom wallet monster v24.7 (final - all fixes)
+import os, sys, io, json, threading, hashlib, random, traceback, types, signal, re, time, builtins, pathlib
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.gridlayout import GridLayout
@@ -68,6 +68,137 @@ _CHOICE_RE = re.compile(r'^\s*choice\b', re.I)
 
 _MAIN_THREAD_IDENT = threading.main_thread().ident
 
+# ---------------- path shim for /sdcard/live (AGGRESSIVE) ----------------
+_ORIG_OPEN = builtins.open
+_ORIG_EXISTS = os.path.exists
+_ORIG_MAKEDIRS = os.makedirs
+_ORIG_LISTDIR = os.listdir
+_ORIG_ISFILE = os.path.isfile
+_ORIG_ISDIR = os.path.isdir
+_ORIG_OS_OPEN = os.open
+_ORIG_OS_MKDIR = os.mkdir
+_ORIG_REMOVE = os.remove
+_ORIG_RENAME = os.rename
+_ORIG_STAT = os.stat
+_SHIM_LIVE_DIR = None
+_SHIM_INSTALLED = False
+
+def _get_shim_live_dir():
+    global _SHIM_LIVE_DIR
+    if _SHIM_LIVE_DIR:
+        return _SHIM_LIVE_DIR
+    base = None
+    try:
+        base = App.get_running_app().user_data_dir
+    except Exception:
+        base = os.environ.get("AXIOM_LIVE_DIR") or "/sdcard/.axiom"
+    _SHIM_LIVE_DIR = os.path.join(base, "live")
+    try:
+        _ORIG_MAKEDIRS(_SHIM_LIVE_DIR, exist_ok=True)
+    except Exception:
+        pass
+    return _SHIM_LIVE_DIR
+
+def _map_live_path(p):
+    if isinstance(p, (str, pathlib.PurePath)):
+        s = str(p)
+        if s == "/sdcard/live":
+            return _get_shim_live_dir()
+        if s.startswith("/sdcard/live/"):
+            rel = s[len("/sdcard/live/"):]
+            return os.path.join(_get_shim_live_dir(), rel)
+        if s == "/sdcard":
+            return os.path.dirname(_get_shim_live_dir())
+        if s.startswith("/sdcard/"):
+            # any other /sdcard/* reference: redirect to user_data_dir
+            rel = s[len("/sdcard/"):]
+            try: base = os.path.dirname(_get_shim_live_dir())
+            except Exception: base = "/sdcard/.axiom"
+            return os.path.join(base, rel)
+    return p
+
+def _install_path_shim():
+    global _SHIM_INSTALLED
+    if _SHIM_INSTALLED:
+        return
+    _SHIM_INSTALLED = True
+
+    def _open(file, *a, **k):
+        return _ORIG_OPEN(_map_live_path(file), *a, **k)
+    def _exists(p):
+        return _ORIG_EXISTS(_map_live_path(p))
+    def _makedirs(p, *a, **k):
+        return _ORIG_MAKEDIRS(_map_live_path(p), *a, **k)
+    def _listdir(p="."):
+        return _ORIG_LISTDIR(_map_live_path(p))
+    def _isfile(p):
+        return _ORIG_ISFILE(_map_live_path(p))
+    def _isdir(p):
+        return _ORIG_ISDIR(_map_live_path(p))
+    def _os_open(p, *a, **k):
+        return _ORIG_OS_OPEN(_map_live_path(p), *a, **k)
+    def _os_mkdir(p, *a, **k):
+        return _ORIG_OS_MKDIR(_map_live_path(p), *a, **k)
+    def _remove(p):
+        return _ORIG_REMOVE(_map_live_path(p))
+    def _rename(a, b):
+        return _ORIG_RENAME(_map_live_path(a), _map_live_path(b))
+    def _stat(p, *a, **k):
+        return _ORIG_STAT(_map_live_path(p), *a, **k)
+
+    builtins.open = _open
+    os.path.exists = _exists
+    os.makedirs = _makedirs
+    os.listdir = _listdir
+    os.path.isfile = _isfile
+    os.path.isdir = _isdir
+    os.open = _os_open
+    os.mkdir = _os_mkdir
+    os.remove = _remove
+    os.rename = _rename
+    os.stat = _stat
+    # patch pathlib
+    try:
+        _OrigPath = pathlib.Path
+        class _ShimPath(_OrigPath):
+            def __new__(cls, *args, **kw):
+                mapped = tuple(_map_live_path(a) for a in args)
+                return _OrigPath(mapped[0] if len(mapped) == 1 else mapped)
+            def open(self, *a, **k):
+                return _ORIG_OPEN(_map_live_path(str(self)), *a, **k)
+            def write_text(self, *a, **k):
+                return _ORIG_OPEN(_map_live_path(str(self)), "w", *a, **k).write(*a) if False else self._do_write(*a, **k)
+            def _do_write(self, data, *a, **k):
+                p = _map_live_path(str(self))
+                try: _ORIG_MAKEDIRS(os.path.dirname(p), exist_ok=True)
+                except Exception: pass
+                with _ORIG_OPEN(p, "w", *a, **k) as f:
+                    return f.write(data)
+            def write_bytes(self, data, *a, **k):
+                p = _map_live_path(str(self))
+                try: _ORIG_MAKEDIRS(os.path.dirname(p), exist_ok=True)
+                except Exception: pass
+                with _ORIG_OPEN(p, "wb", *a, **k) as f:
+                    return f.write(data)
+            def read_text(self, *a, **k):
+                p = _map_live_path(str(self))
+                with _ORIG_OPEN(p, "r", *a, **k) as f:
+                    return f.read()
+            def read_bytes(self, *a, **k):
+                p = _map_live_path(str(self))
+                with _ORIG_OPEN(p, "rb", *a, **k) as f:
+                    return f.read()
+            def exists(self):
+                return _ORIG_EXISTS(_map_live_path(str(self)))
+            def mkdir(self, *a, **k):
+                return _ORIG_MAKEDIRS(_map_live_path(str(self)), *a, **k)
+            def unlink(self, *a, **k):
+                return _ORIG_REMOVE(_map_live_path(str(self)), *a, **k)
+        pathlib.Path = _ShimPath
+    except Exception:
+        pass
+
+# ---------------- android patches ----------------
 def _install_signal_patch():
     _orig_signal = signal.signal
     _orig_alarm = getattr(signal, "alarm", None)
@@ -195,7 +326,7 @@ class _InputBridge(io.TextIOBase):
         self._lock = threading.Lock()
     def readline(self, *a):
         self._active = True
-        self._ev.wait(timeout=20.0)
+        self._ev.wait(timeout=30.0)
         self._ev.clear()
         self._active = False
         with self._lock:
@@ -278,15 +409,25 @@ class Card(BoxLayout):
             self._l2.rounded_rectangle = (self.x, self.y, self.width, self.height, self._radius)
 
 class LicenseGate(BoxLayout):
-    def __init__(self, on_verify=None, **kw):
+    def __init__(self, on_verify=None, on_theme=None, **kw):
         super().__init__(orientation="vertical", padding=dp(16), spacing=dp(10), **kw)
         self.on_verify = on_verify
+        self.on_theme = on_theme
         self.selected_tier = "Free"
         self._last_verify_ts = 0.0
         with self.canvas.before:
             Color(*CARD); self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
             Color(*ACCENT); self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=1.5)
         self.bind(pos=self._sync, size=self._sync)
+
+        # title row with theme toggle
+        trow = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
+        trow.add_widget(Label(text="", size_hint_x=0.82))
+        self.theme_btn = GlassButton(text="◐", size_hint_x=None, width=dp(42),
+                                     font_size=dp(18), bold=True, tint=ACCENT2)
+        self.theme_btn.bind(on_press=lambda x: self._toggle_theme())
+        trow.add_widget(self.theme_btn)
+        self.add_widget(trow)
 
         self.add_widget(Label(text="[b]AXIOM[/b]", markup=True, font_size=dp(24),
                               color=ACCENT, size_hint_y=None, height=dp(30)))
@@ -318,7 +459,6 @@ class LicenseGate(BoxLayout):
             self._tier_buttons[t] = b
         self.add_widget(grid)
 
-        # token + verify SAME ROW (so keyboard never covers verify)
         token_row = BoxLayout(size_hint_y=None, height=dp(56), spacing=dp(6))
         token_card = Card(orientation="vertical", bg=INPUT_BG, padding=dp(6),
                           size_hint_x=0.66)
@@ -346,6 +486,10 @@ class LicenseGate(BoxLayout):
     def _sync(self, *a):
         self._bg.pos = self.pos; self._bg.size = self.size
         self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(18))
+    def _toggle_theme(self):
+        try:
+            if self.on_theme: self.on_theme()
+        except Exception: pass
     def set_hwid(self, hwid):
         try: self.hwid_field.text = hwid or "..."
         except Exception: pass
@@ -428,15 +572,17 @@ class AxiomUI(BoxLayout):
             self._line_buf = ""
             self._menu_items = []
             self._console_visible = False
+            self._auto_verified = False
 
             try:
-                _install_signal_patch(); _install_mp_stub()
+                _install_signal_patch(); _install_mp_stub(); _install_path_shim()
             except Exception: pass
 
             self.license_layer = FloatLayout(size_hint_y=1)
             self.gate = LicenseGate(on_verify=self.verify_license,
+                                    on_theme=self.toggle_theme,
                                     size_hint=(None, None),
-                                    size=(dp(380), dp(540)),
+                                    size=(dp(380), dp(560)),
                                     pos_hint={"center_x": 0.5, "center_y": 0.5})
             self.license_layer.add_widget(self.gate)
             self.add_widget(self.license_layer)
@@ -460,8 +606,12 @@ class AxiomUI(BoxLayout):
                       font_size=dp(22), color=ACCENT, halign="left", valign="middle")
         title.bind(size=lambda l, *a: setattr(l, "text_size", l.size))
         top.add_widget(title)
+        self.theme_btn = GlassButton(text="◐", size_hint_x=None, width=dp(38),
+                                     font_size=dp(16), bold=True, tint=ACCENT2)
+        self.theme_btn.bind(on_press=lambda x: self.toggle_theme())
+        top.add_widget(self.theme_btn)
         self.lic = Label(text="License: ...", font_size=dp(12), color=DIM,
-                         halign="right", valign="middle", size_hint_x=0.55)
+                         halign="right", valign="middle", size_hint_x=0.4)
         self.lic.bind(size=lambda l, *a: setattr(l, "text_size", l.size))
         top.add_widget(self.lic)
         hdr.add_widget(top)
@@ -533,6 +683,14 @@ class AxiomUI(BoxLayout):
         try: self._bg.pos = self.pos; self._bg.size = self.size
         except Exception: pass
 
+    def toggle_theme(self):
+        try:
+            app = App.get_running_app()
+            new_theme = "light" if self._theme == "dark" else "dark"
+            if hasattr(app, "rebuild_ui"):
+                app.rebuild_ui(new_theme)
+        except Exception: pass
+
     def _watchdog(self, dt):
         try:
             if self._verifying and self._verify_start > 0:
@@ -553,10 +711,39 @@ class AxiomUI(BoxLayout):
             except Exception: pass
             os.environ["HOME"] = udir
             os.environ["AXIOM_HWID"] = self._hwid or ""
+            os.environ["AXIOM_LIVE_DIR"] = udir
+            try: _get_shim_live_dir()
+            except Exception: pass
             self.gate.set_hwid(self._hwid)
         except Exception:
             self._hwid = "UNKNOWN"; self.gate.set_hwid("UNKNOWN")
-        self._show_license_gate(f"Enter token for HWID {(self._hwid or '?')[:8]}", DIM)
+
+        # ---- AUTO-VERIFY with saved license ----
+        saved = self._load_saved_license()
+        if saved and saved.get("token"):
+            tier = saved.get("tier", "Free")
+            token = saved.get("token", "")
+            try:
+                self.gate.select_tier(tier)
+                self.gate.token_inp.text = token
+            except Exception: pass
+            self.gate.set_status("Checking saved license...", GOLD)
+            self.gate.set_busy(True)
+            self._selected_tier = tier
+            self._pending_token = token
+            self._verifying = True
+            self._verify_start = time.time()
+            self._auto_verified = True
+            Clock.schedule_once(lambda dt: self._start_tier_thread(tier, token), 0.5)
+        else:
+            self._show_license_gate(f"Enter token for HWID {(self._hwid or '?')[:8]}", DIM)
+
+    def _start_tier_thread(self, tier, token):
+        try:
+            fn = TIER_MAP.get(tier)
+            if not fn: return
+            threading.Thread(target=self._run_tier, args=(tier, fn, token), daemon=True).start()
+        except Exception: pass
 
     def _udir(self):
         try: return App.get_running_app().user_data_dir
@@ -583,6 +770,26 @@ class AxiomUI(BoxLayout):
         try: open(p, "w").write(h)
         except Exception: pass
         return h
+
+    # ---- license storage ----
+    def _license_path(self): return os.path.join(self._udir(), ".axiom_license.txt")
+    def _save_license(self, tier, token):
+        try:
+            os.makedirs(self._udir(), exist_ok=True)
+            open(self._license_path(), "w").write(json.dumps({"tier": tier, "token": token}))
+        except Exception: pass
+    def _load_saved_license(self):
+        try:
+            p = self._license_path()
+            if os.path.exists(p):
+                return json.loads(open(p).read())
+        except Exception: pass
+        return None
+    def _clear_saved_license(self):
+        try:
+            p = self._license_path()
+            if os.path.exists(p): os.remove(p)
+        except Exception: pass
 
     def _show_license_gate(self, msg="", color=DIM):
         self._license_gate_visible = True
@@ -643,6 +850,7 @@ class AxiomUI(BoxLayout):
             self._license_ok = False
             self._verifying = True
             self._verify_start = time.time()
+            self._auto_verified = False
             self.gate.set_status(f"Verifying {tier}...", GOLD)
             self.gate.set_busy(True)
             fn = TIER_MAP.get(tier)
@@ -772,6 +980,7 @@ class AxiomUI(BoxLayout):
                                       "invalid license signature", "signature mismatch",
                                       "license invalid", "license rejected",
                                       "license verification failed")):
+                self._clear_saved_license()
                 hw = (self._hwid or "?")[:8]
                 self._show_license_gate(f"Invalid token for HWID {hw}", ERR)
                 return
@@ -780,6 +989,11 @@ class AxiomUI(BoxLayout):
                 self._license_ok = True
                 self._verifying = False
                 self._verify_start = 0
+                try:
+                    if self._pending_token:
+                        self._save_license(self._selected_tier, self._pending_token)
+                except Exception:
+                    pass
 
             self._line_buf += clean
             lines = self._line_buf.split("\n")
@@ -798,9 +1012,15 @@ class AxiomUI(BoxLayout):
                 self._license_ok = True
                 self._verifying = False
                 self._verify_start = 0
+                try:
+                    if self._pending_token:
+                        self._save_license(self._selected_tier, self._pending_token)
+                except Exception:
+                    pass
             return
 
         if s.startswith("[!] License"):
+            self._clear_saved_license()
             self.gate.set_busy(False)
             self.gate.set_status(s[:70], ERR)
             self._verifying = False
@@ -850,7 +1070,6 @@ class AxiomUI(BoxLayout):
         if len(self._menu_items) >= 2:
             self._finalize_menu(list(self._menu_items)); self._menu_items = []
 
-        # any non-menu output after login → open console so user sees it
         if self._license_gate_visible:
             self.gate.set_status(s[:70], GOLD)
         else:
@@ -861,17 +1080,33 @@ class AxiomUI(BoxLayout):
             self._hide_license_gate()
         self._show_menu(items)
 
+    def _on_tier_end(self):
+        try:
+            if self._license_gate_visible:
+                self.gate.set_busy(False)
+                if self._verifying:
+                    self._verifying = False
+                    self._verify_start = 0
+                    if not self._license_ok:
+                        self.gate.set_status("Verification failed", ERR)
+        except Exception: pass
+
     def _run_tier(self, tier, fn, token=None):
         _orig_expanduser = os.path.expanduser; _orig_home = os.environ.get("HOME")
         try:
             self._run.set()
-            try: _install_signal_patch(); _install_mp_stub()
+            try:
+                _install_signal_patch(); _install_mp_stub(); _install_path_shim()
             except Exception: pass
             udir = self._udir()
             try: os.makedirs(udir, exist_ok=True)
             except Exception: pass
             os.environ["HOME"] = udir
+            os.environ["AXIOM_LIVE_DIR"] = udir
             if self._hwid: os.environ["AXIOM_HWID"] = self._hwid
+            try:
+                _get_shim_live_dir()
+            except Exception: pass
 
             def _expanduser(p):
                 if p == "~": return udir
@@ -916,17 +1151,23 @@ class AxiomUI(BoxLayout):
                     f = getattr(mod, e, None)
                     if callable(f): f(); ran = True; break
             except SystemExit:
-                if self._verifying:
-                    hw = (self._hwid or "?")[:8]
+                if self._license_gate_visible:
                     self.gate.set_busy(False)
-                    self.gate.set_status(f"Rejected. HWID {hw}", ERR)
-                    self._verifying = False; self._verify_start = 0
+                    self._verifying = False
+                    self._verify_start = 0
+                    if not self._menu_items:
+                        if self._license_ok:
+                            self.gate.set_status("Init failed", ERR)
+                        else:
+                            hw = (self._hwid or "?")[:8]
+                            self.gate.set_status(f"Rejected. HWID {hw}", ERR)
             except Exception:
-                if self._license_gate_visible and self._verifying:
-                    hw = (self._hwid or "?")[:8]
+                if self._license_gate_visible:
                     self.gate.set_busy(False)
+                    self._verifying = False
+                    self._verify_start = 0
+                    hw = (self._hwid or "?")[:8]
                     self.gate.set_status(f"Error. HWID {hw}", ERR)
-                    self._verifying = False; self._verify_start = 0
                 else:
                     self._show_console_line("[!] Exception:\n" + traceback.format_exc())
             finally:
@@ -940,6 +1181,9 @@ class AxiomUI(BoxLayout):
                 else: os.environ["HOME"] = _orig_home
             except Exception: pass
             self._run.clear()
+            try:
+                Clock.schedule_once(lambda dt: self._on_tier_end(), 0)
+            except Exception: pass
 
     def stop(self):
         try:
