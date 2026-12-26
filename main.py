@@ -1,4 +1,4 @@
-# main.py - Axiom wallet monster v24.7 (final fixed)
+# main.py - Axiom wallet monster v24.7 (final - all menus + theme live + paste/load fix)
 import os, sys, io, json, threading, hashlib, random, traceback, types, signal, re, time, builtins
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
@@ -24,6 +24,7 @@ THEMES = {
         "DIM": (0.55, 0.58, 0.64, 1),
         "BORDER": (0.18, 0.20, 0.27, 1),
         "INPUT": (0.05, 0.06, 0.08, 1),
+        "CONSOLE_FG": (0.88, 0.93, 0.98, 1),
     },
     "light": {
         "BG": (0.965, 0.968, 0.975, 1),
@@ -32,6 +33,7 @@ THEMES = {
         "DIM": (0.45, 0.48, 0.56, 1),
         "BORDER": (0.80, 0.83, 0.88, 1),
         "INPUT": (0.94, 0.95, 0.97, 1),
+        "CONSOLE_FG": (0.10, 0.12, 0.16, 1),
     },
 }
 
@@ -41,6 +43,7 @@ FG = THEMES["dark"]["FG"]
 DIM = THEMES["dark"]["DIM"]
 BORDER = THEMES["dark"]["BORDER"]
 INPUT_BG = THEMES["dark"]["INPUT"]
+CONSOLE_FG = THEMES["dark"]["CONSOLE_FG"]
 
 ACCENT = (1.00, 0.48, 0.12, 1)
 ACCENT2 = (1.00, 0.70, 0.30, 1)
@@ -49,9 +52,11 @@ ERR = (0.95, 0.35, 0.35, 1)
 GOLD = (1.00, 0.80, 0.35, 1)
 
 def _apply_theme(theme):
-    global BG, CARD, FG, DIM, BORDER, INPUT_BG
+    global BG, CARD, FG, DIM, BORDER, INPUT_BG, CONSOLE_FG
     t = THEMES.get(theme, THEMES["dark"])
-    BG, CARD, FG, DIM, BORDER, INPUT_BG = t["BG"], t["CARD"], t["FG"], t["DIM"], t["BORDER"], t["INPUT"]
+    BG, CARD, FG, DIM, BORDER, INPUT_BG, CONSOLE_FG = (
+        t["BG"], t["CARD"], t["FG"], t["DIM"], t["BORDER"], t["INPUT"], t["CONSOLE_FG"]
+    )
 
 TIER_MAP = {
     "Free":     "Axiom_Free_Generic_slim.py",
@@ -63,15 +68,21 @@ TIER_MAP = {
 }
 
 _ANSI_RE = re.compile(r'(?:\x1b\[[0-9;?]*[A-Za-z])|(?:\x1b\([A-Za-z0-9])|(?:\[[0-9;]{1,3}m)')
-_MENU_SQ_RE = re.compile(r'^\s*\[([0-9A-Za-z]{1,3})\]\s+(.+?)\s*$')
-_MENU_DOT_RE = re.compile(r'^\s*([0-9A-Za-z]{1,3})[\.\)]\s+(.+?)\s*$')
+
+# regex گسترده‌تر برای تشخیص همه‌ی فرمت‌های منو
+_MENU_PATTERNS = [
+    re.compile(r'^\s*\[([0-9A-Za-z]{1,3})\]\s+(.+?)\s*$'),
+    re.compile(r'^\s*([0-9A-Za-z]{1,3})[\.\)]\s+(.+?)\s*$'),
+    re.compile(r'^\s*([0-9A-Za-z]{1,3})\s*[-–—:]\s+(.+?)\s*$'),
+    re.compile(r'^\s*[-–—•]\s*([0-9A-Za-z]{1,3})\s*[\.\)]?\s+(.+?)\s*$'),
+]
 _NET_RE = re.compile(r'\s*\[Net:[^\]]*\]\s*$', re.I)
-_CHOICE_RE = re.compile(r'^\s*choice\b', re.I)
+_CHOICE_RE = re.compile(r'^\s*(choice|select|enter choice|option)\b', re.I)
 _TOKEN_RE = re.compile(r'eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+')
 
 _MAIN_THREAD_IDENT = threading.main_thread().ident
 
-# ---------------- SAFE path shim (only /sdcard/...) ----------------
+# ---------------- SAFE path shim ----------------
 _ORIG_OPEN = builtins.open
 _ORIG_EXISTS = os.path.exists
 _ORIG_MAKEDIRS = os.makedirs
@@ -112,7 +123,6 @@ def _map_live_path(p):
             return p
         if not isinstance(p, str):
             return p
-        # never touch python bundle / pyc paths
         if "_python_bundle" in p or p.endswith(".pyc") or "/files/app/" in p or "/files/app" in p:
             return p
         if p == "/sdcard/live":
@@ -124,10 +134,8 @@ def _map_live_path(p):
             return os.path.dirname(_get_shim_live_dir())
         if p.startswith("/sdcard/"):
             rel = p[len("/sdcard/"):]
-            try:
-                base = os.path.dirname(_get_shim_live_dir())
-            except Exception:
-                base = "/sdcard/.axiom"
+            try: base = os.path.dirname(_get_shim_live_dir())
+            except Exception: base = "/sdcard/.axiom"
             return os.path.join(base, rel)
     except Exception:
         return p
@@ -138,7 +146,6 @@ def _install_path_shim():
     if _SHIM_INSTALLED:
         return
     _SHIM_INSTALLED = True
-
     def _open(file, *a, **k):
         return _ORIG_OPEN(_map_live_path(file), *a, **k)
     def _exists(p):
@@ -161,7 +168,6 @@ def _install_path_shim():
         return _ORIG_RENAME(_map_live_path(a), _map_live_path(b))
     def _stat(p, *a, **k):
         return _ORIG_STAT(_map_live_path(p), *a, **k)
-
     builtins.open = _open
     os.path.exists = _exists
     os.makedirs = _makedirs
@@ -173,7 +179,6 @@ def _install_path_shim():
     os.remove = _remove
     os.rename = _rename
     os.stat = _stat
-    # NOTE: pathlib.Path is NOT patched anymore (this was breaking p4a import)
 
 # ---------------- android patches ----------------
 def _install_signal_patch():
@@ -477,6 +482,7 @@ class LicenseGate(BoxLayout):
         self.add_widget(self.status)
 
         self._popup = None
+        self._busy_timer = None
 
     def _sync(self, *a):
         self._bg.pos = self.pos; self._bg.size = self.size
@@ -530,7 +536,7 @@ class LicenseGate(BoxLayout):
             except Exception:
                 pass
             self.set_status(f"Pasted ({len(token)} chars)", GOLD)
-            Clock.schedule_once(lambda dt: self._verify(), 0.2)
+            Clock.schedule_once(lambda dt: self._verify(), 0.3)
         except Exception as e:
             self.set_status(f"Paste err: {str(e)[:40]}", ERR)
 
@@ -615,7 +621,6 @@ class LicenseGate(BoxLayout):
             except Exception as e:
                 self.set_status(f"Chooser err: {str(e)[:40]}", ERR)
 
-        # request permissions first on Android
         try:
             from android.permissions import request_permissions, Permission
             perms = []
@@ -657,7 +662,7 @@ class LicenseGate(BoxLayout):
             except Exception:
                 pass
             self.set_status(f"Loaded ({len(token)} chars){hw_msg}{exp_msg}"[:70], GOLD)
-            Clock.schedule_once(lambda dt: self._verify(), 0.2)
+            Clock.schedule_once(lambda dt: self._verify(), 0.3)
         except Exception as e:
             self.set_status(f"Read err: {str(e)[:40]}", ERR)
 
@@ -699,7 +704,8 @@ class LicenseGate(BoxLayout):
         try:
             self.status.text = msg; self.status.color = color
         except Exception: pass
-    def set_busy(self, busy):
+
+    def _do_set_busy(self, busy):
         try:
             self.verify_btn.set_disabled(busy)
             self.verify_btn.opacity = 1 if not busy else 0.5
@@ -710,7 +716,23 @@ class LicenseGate(BoxLayout):
             self.paste_btn.opacity = 1 if not busy else 0.5
             self.load_btn.set_disabled(busy)
             self.load_btn.opacity = 1 if not busy else 0.5
-        except Exception: pass
+        except Exception:
+            pass
+
+    def set_busy(self, busy):
+        try:
+            if self._busy_timer is not None:
+                try: self._busy_timer.cancel()
+                except Exception: pass
+                self._busy_timer = None
+            self._do_set_busy(busy)
+            # safety timer: اگه بعد از ۸ ثانیه هنوز قفل بود، خودکار بازش کن
+            if busy:
+                self._busy_timer = threading.Timer(8.0, lambda: Clock.schedule_once(lambda dt: self._do_set_busy(False), 0))
+                self._busy_timer.daemon = True
+                self._busy_timer.start()
+        except Exception:
+            pass
 
 class AxiomUI(BoxLayout):
     def __init__(self, theme="dark", **kw):
@@ -737,6 +759,7 @@ class AxiomUI(BoxLayout):
             self._menu_items = []
             self._console_visible = False
             self._auto_verified = False
+            self._theme_widgets = []
 
             try:
                 _install_signal_patch(); _install_mp_stub(); _install_path_shim()
@@ -810,7 +833,7 @@ class AxiomUI(BoxLayout):
                                  spacing=dp(6), size_hint_y=None, height=0,
                                  opacity=0, disabled=True)
         self.console_out = TextInput(readonly=True, background_color=(0, 0, 0, 0),
-                                     foreground_color=FG, cursor_color=ACCENT,
+                                     foreground_color=CONSOLE_FG, cursor_color=ACCENT,
                                      font_size=dp(12), do_wrap=True)
         self.console_card.add_widget(self.console_out)
 
@@ -858,12 +881,106 @@ class AxiomUI(BoxLayout):
         except Exception: pass
 
     def toggle_theme(self):
+        """تغییر تم بدون ریبیلد UI — فقط رنگ‌ها عوض می‌شن، لایسنس حفظ می‌شه."""
         try:
-            app = App.get_running_app()
             new_theme = "light" if self._theme == "dark" else "dark"
-            if hasattr(app, "rebuild_ui"):
-                app.rebuild_ui(new_theme)
-        except Exception: pass
+            _apply_theme(new_theme)
+            self._theme = new_theme
+            # پس‌زمینه‌ی اصلی
+            try:
+                self._bg.rgba = BG
+            except Exception:
+                pass
+            try:
+                Window.clearcolor = BG
+            except Exception:
+                pass
+            # هدر و کنترل‌ها
+            try: self.lic.color = DIM
+            except Exception: pass
+            try: self.notification.color = GOLD
+            except Exception: pass
+            try: self.console_out.foreground_color = CONSOLE_FG
+            except Exception: pass
+            try:
+                self.prompt_inp.foreground_color = FG
+                self.prompt_inp.hint_text_color = (DIM[0], DIM[1], DIM[2], 1)
+            except Exception: pass
+            # کارت کنسول
+            try:
+                self.console_card._c1.rgba = CARD
+                self.console_card._c2.rgba = BORDER
+            except Exception:
+                pass
+            # گیت لایسنس
+            try:
+                g = self.gate
+                g._bg_color = CARD
+                g._c_bg = None
+            except Exception:
+                pass
+            try:
+                self.gate._bg_color_rgba = CARD
+            except Exception:
+                pass
+            try:
+                # کارت توکن
+                self.gate.token_inp.foreground_color = FG
+                self.gate.token_inp.hint_text_color = (DIM[0], DIM[1], DIM[2], 1)
+            except Exception: pass
+            try:
+                self.gate.status.color = DIM
+            except Exception: pass
+            # canvas گیت
+            try:
+                self.gate._bg.color.rgba = CARD
+                self.gate._bd.color.rgba = ACCENT
+            except Exception:
+                pass
+            # canvas پس‌زمینه‌ی خود UI
+            try:
+                self.license_layer._bg_color = BG
+            except Exception: pass
+            # دکمه‌ها رنگ متن‌شون رو از self._text_color می‌گیرن، فقط reapply کن
+            try:
+                self.gate.verify_btn._text_color = FG
+                self.gate.verify_btn._apply_visual()
+                self.gate.paste_btn._text_color = FG
+                self.gate.paste_btn._apply_visual()
+                self.gate.load_btn._text_color = FG
+                self.gate.load_btn._apply_visual()
+                self.gate.copy_btn._text_color = FG
+                self.gate.copy_btn._apply_visual()
+                for b in self.gate._tier_buttons.values():
+                    b._text_color = FG
+                    b._apply_visual()
+                self.theme_btn._text_color = FG
+                self.theme_btn._apply_visual()
+            except Exception:
+                pass
+            # دکمه‌های منو
+            for ch in self.menu_grid.children:
+                if isinstance(ch, GlassButton):
+                    ch._text_color = FG
+                    ch._apply_visual()
+            # دکمه‌های پایین
+            for btn in self.app_layer.children:
+                try:
+                    for sub in btn.children if hasattr(btn, "children") else []:
+                        if isinstance(sub, GlassButton):
+                            sub._text_color = FG
+                            sub._apply_visual()
+                except Exception:
+                    pass
+            # ذخیره‌ی تم
+            try:
+                app = App.get_running_app()
+                if hasattr(app, "_save_theme"):
+                    app._save_theme(new_theme)
+            except Exception:
+                pass
+        except Exception:
+            pass
 
     def _watchdog(self, dt):
         try:
@@ -1055,6 +1172,8 @@ class AxiomUI(BoxLayout):
                 if len(txt) > 34: txt = txt[:32] + "…"
                 b = GlassButton(text=txt, font_size=dp(14), bold=True, size_hint_y=None,
                                 height=dp(66), tint=ACCENT)
+                b._text_color = FG
+                b._apply_visual()
                 b.bind(on_press=lambda x, k=key: self._on_menu_choice(k))
                 self.menu_grid.add_widget(b)
             self.menu_scroll.size_hint_y = 1
@@ -1174,6 +1293,13 @@ class AxiomUI(BoxLayout):
                 self._process_line(raw)
         except Exception: pass
 
+    def _match_menu(self, s):
+        for rx in _MENU_PATTERNS:
+            m = rx.match(s)
+            if m:
+                return m.group(1), m.group(2)
+        return None
+
     def _process_line(self, raw):
         s = raw.strip()
         if not s: return
@@ -1209,9 +1335,10 @@ class AxiomUI(BoxLayout):
                 self._verify_start = 0
                 return
 
-        m = _MENU_SQ_RE.match(s) or _MENU_DOT_RE.match(s)
-        if m:
-            key = m.group(1); label = _NET_RE.sub("", m.group(2)).strip()
+        mt = self._match_menu(s)
+        if mt:
+            key, label = mt
+            label = _NET_RE.sub("", label).strip()
             lw = label.lower()
             if "hwid" in lw or "license" in lw:
                 if key in ("0", "Q", "q"):
@@ -1396,13 +1523,6 @@ class AxiomApp(App):
         try:
             os.makedirs(self.user_data_dir, exist_ok=True)
             open(self._theme_path(), "w").write(theme)
-        except Exception: pass
-
-    def rebuild_ui(self, theme):
-        try:
-            self._save_theme(theme)
-            self._container.clear_widgets()
-            self._container.add_widget(AxiomUI(theme=theme))
         except Exception: pass
 
 if __name__ == "__main__":
