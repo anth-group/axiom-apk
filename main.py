@@ -1,4 +1,4 @@
-# main.py - Axiom wallet monster v24.7 (final - all menus + theme live + paste/load fix)
+# main.py - Axiom wallet monster v24.7 (final - inline menus + theme + license)
 import os, sys, io, json, threading, hashlib, random, traceback, types, signal, re, time, builtins
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
@@ -69,16 +69,30 @@ TIER_MAP = {
 
 _ANSI_RE = re.compile(r'(?:\x1b\[[0-9;?]*[A-Za-z])|(?:\x1b\([A-Za-z0-9])|(?:\[[0-9;]{1,3}m)')
 
-# regex گسترده‌تر برای تشخیص همه‌ی فرمت‌های منو
 _MENU_PATTERNS = [
     re.compile(r'^\s*\[([0-9A-Za-z]{1,3})\]\s+(.+?)\s*$'),
     re.compile(r'^\s*([0-9A-Za-z]{1,3})[\.\)]\s+(.+?)\s*$'),
     re.compile(r'^\s*([0-9A-Za-z]{1,3})\s*[-–—:]\s+(.+?)\s*$'),
     re.compile(r'^\s*[-–—•]\s*([0-9A-Za-z]{1,3})\s*[\.\)]?\s+(.+?)\s*$'),
 ]
+
+# inline menu: چند گزینه در یک خط مثل "1. Check Seed  2. Check Private Key  0. Back"
+_INLINE_MENU_RE = re.compile(
+    r'([0-9A-Za-z]{1,3})[\.\)]\s+(.+?)(?=\s+[0-9A-Za-z]{1,3}[\.\)]\s+|\s*$)'
+)
+_NET_LINE_RE = re.compile(r'^\s*(Net|BSC|TRON|BTC|LTC|DOGE|SOL|ETH|ARB|BASE|OP|AVAX)\s*[:|]', re.I)
 _NET_RE = re.compile(r'\s*\[Net:[^\]]*\]\s*$', re.I)
 _CHOICE_RE = re.compile(r'^\s*(choice|select|enter choice|option)\b', re.I)
 _TOKEN_RE = re.compile(r'eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+')
+
+def _valid_menu_key(k):
+    if not k:
+        return False
+    if k.isdigit() and len(k) <= 2:
+        return True
+    if len(k) == 1 and k.isalpha():
+        return True
+    return False
 
 _MAIN_THREAD_IDENT = threading.main_thread().ident
 
@@ -400,8 +414,10 @@ class LicenseGate(BoxLayout):
         self.selected_tier = "Free"
         self._last_verify_ts = 0.0
         with self.canvas.before:
-            Color(*CARD); self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
-            Color(*ACCENT); self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=1.5)
+            self._bg_color = Color(*CARD)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
+            self._bd_color = Color(*ACCENT)
+            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=1.5)
         self.bind(pos=self._sync, size=self._sync)
 
         trow = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
@@ -726,7 +742,6 @@ class LicenseGate(BoxLayout):
                 except Exception: pass
                 self._busy_timer = None
             self._do_set_busy(busy)
-            # safety timer: اگه بعد از ۸ ثانیه هنوز قفل بود، خودکار بازش کن
             if busy:
                 self._busy_timer = threading.Timer(8.0, lambda: Clock.schedule_once(lambda dt: self._do_set_busy(False), 0))
                 self._busy_timer.daemon = True
@@ -741,7 +756,8 @@ class AxiomUI(BoxLayout):
         super().__init__(orientation="vertical", padding=0, spacing=0, **kw)
         try:
             with self.canvas.before:
-                Color(*BG); self._bg = Rectangle(pos=self.pos, size=self.size)
+                self._bg_color = Color(*BG)
+                self._bg = Rectangle(pos=self.pos, size=self.size)
             self.bind(pos=self._rd, size=self._rd)
 
             self._stdout = sys.stdout; self._stdin = sys.stdin
@@ -759,7 +775,6 @@ class AxiomUI(BoxLayout):
             self._menu_items = []
             self._console_visible = False
             self._auto_verified = False
-            self._theme_widgets = []
 
             try:
                 _install_signal_patch(); _install_mp_stub(); _install_path_shim()
@@ -832,6 +847,10 @@ class AxiomUI(BoxLayout):
         self.console_card = Card(orientation="vertical", bg=CARD, padding=dp(8),
                                  spacing=dp(6), size_hint_y=None, height=0,
                                  opacity=0, disabled=True)
+        try:
+            self._console_card_refs = (self.console_card._c1, self.console_card._c2)
+        except Exception:
+            self._console_card_refs = None
         self.console_out = TextInput(readonly=True, background_color=(0, 0, 0, 0),
                                      foreground_color=CONSOLE_FG, cursor_color=ACCENT,
                                      font_size=dp(12), do_wrap=True)
@@ -881,21 +900,20 @@ class AxiomUI(BoxLayout):
         except Exception: pass
 
     def toggle_theme(self):
-        """تغییر تم بدون ریبیلد UI — فقط رنگ‌ها عوض می‌شن، لایسنس حفظ می‌شه."""
         try:
             new_theme = "light" if self._theme == "dark" else "dark"
             _apply_theme(new_theme)
             self._theme = new_theme
-            # پس‌زمینه‌ی اصلی
+
             try:
-                self._bg.rgba = BG
+                self._bg_color.rgba = BG
             except Exception:
                 pass
             try:
                 Window.clearcolor = BG
             except Exception:
                 pass
-            # هدر و کنترل‌ها
+
             try: self.lic.color = DIM
             except Exception: pass
             try: self.notification.color = GOLD
@@ -906,73 +924,44 @@ class AxiomUI(BoxLayout):
                 self.prompt_inp.foreground_color = FG
                 self.prompt_inp.hint_text_color = (DIM[0], DIM[1], DIM[2], 1)
             except Exception: pass
-            # کارت کنسول
-            try:
-                self.console_card._c1.rgba = CARD
-                self.console_card._c2.rgba = BORDER
-            except Exception:
-                pass
-            # گیت لایسنس
-            try:
-                g = self.gate
-                g._bg_color = CARD
-                g._c_bg = None
-            except Exception:
-                pass
-            try:
-                self.gate._bg_color_rgba = CARD
-            except Exception:
-                pass
-            try:
-                # کارت توکن
-                self.gate.token_inp.foreground_color = FG
-                self.gate.token_inp.hint_text_color = (DIM[0], DIM[1], DIM[2], 1)
-            except Exception: pass
-            try:
-                self.gate.status.color = DIM
-            except Exception: pass
-            # canvas گیت
-            try:
-                self.gate._bg.color.rgba = CARD
-                self.gate._bd.color.rgba = ACCENT
-            except Exception:
-                pass
-            # canvas پس‌زمینه‌ی خود UI
-            try:
-                self.license_layer._bg_color = BG
-            except Exception: pass
-            # دکمه‌ها رنگ متن‌شون رو از self._text_color می‌گیرن، فقط reapply کن
-            try:
-                self.gate.verify_btn._text_color = FG
-                self.gate.verify_btn._apply_visual()
-                self.gate.paste_btn._text_color = FG
-                self.gate.paste_btn._apply_visual()
-                self.gate.load_btn._text_color = FG
-                self.gate.load_btn._apply_visual()
-                self.gate.copy_btn._text_color = FG
-                self.gate.copy_btn._apply_visual()
-                for b in self.gate._tier_buttons.values():
-                    b._text_color = FG
-                    b._apply_visual()
-                self.theme_btn._text_color = FG
-                self.theme_btn._apply_visual()
-            except Exception:
-                pass
-            # دکمه‌های منو
-            for ch in self.menu_grid.children:
-                if isinstance(ch, GlassButton):
-                    ch._text_color = FG
-                    ch._apply_visual()
-            # دکمه‌های پایین
-            for btn in self.app_layer.children:
+
+            if self._console_card_refs:
                 try:
-                    for sub in btn.children if hasattr(btn, "children") else []:
-                        if isinstance(sub, GlassButton):
-                            sub._text_color = FG
-                            sub._apply_visual()
+                    c1, c2 = self._console_card_refs
+                    c1.rgba = CARD
+                    c2.rgba = BORDER
                 except Exception:
                     pass
-            # ذخیره‌ی تم
+
+            try:
+                self.gate._bg_color.rgba = CARD
+            except Exception:
+                pass
+            try:
+                self.gate.token_inp.foreground_color = FG
+                self.gate.token_inp.hint_text_color = (DIM[0], DIM[1], DIM[2], 1)
+            except Exception:
+                pass
+            try:
+                self.gate.status.color = DIM
+            except Exception:
+                pass
+
+            def _recolor(widget):
+                try:
+                    if isinstance(widget, GlassButton):
+                        widget._text_color = FG
+                        widget._apply_visual()
+                    elif isinstance(widget, Label):
+                        if widget.markup and "AXIOM" not in widget.text:
+                            widget.color = DIM
+                    for ch in widget.children:
+                        _recolor(ch)
+                except Exception:
+                    pass
+
+            _recolor(self)
+
             try:
                 app = App.get_running_app()
                 if hasattr(app, "_save_theme"):
@@ -1302,7 +1291,8 @@ class AxiomUI(BoxLayout):
 
     def _process_line(self, raw):
         s = raw.strip()
-        if not s: return
+        if not s:
+            return
 
         if s.startswith("Enter License Token") or s.startswith("HWID:") or \
            s.startswith("[+] License:"):
@@ -1335,31 +1325,67 @@ class AxiomUI(BoxLayout):
                 self._verify_start = 0
                 return
 
+        if _NET_LINE_RE.match(s):
+            if self._license_gate_visible:
+                self.gate.set_status(s[:70], GOLD)
+            else:
+                self._show_console_line(raw)
+            return
+
+        inline_matches = list(_INLINE_MENU_RE.finditer(s))
+        if len(inline_matches) >= 2:
+            added_any = False
+            for m in inline_matches:
+                key = m.group(1)
+                if not _valid_menu_key(key):
+                    continue
+                label = _NET_RE.sub("", m.group(2)).strip()
+                lw = label.lower()
+                if "hwid" in lw or "license" in lw:
+                    continue
+                self._menu_items.append((key, label))
+                added_any = True
+            if added_any and len(self._menu_items) >= 2:
+                self._finalize_menu(list(self._menu_items))
+                self._menu_items = []
+            return
+
         mt = self._match_menu(s)
         if mt:
             key, label = mt
+            if not _valid_menu_key(key):
+                if self._license_gate_visible:
+                    self.gate.set_status(s[:70], GOLD)
+                else:
+                    self._show_console_line(raw)
+                return
             label = _NET_RE.sub("", label).strip()
             lw = label.lower()
             if "hwid" in lw or "license" in lw:
                 if key in ("0", "Q", "q"):
                     self._menu_items.append((key, "Back"))
                     if len(self._menu_items) >= 2:
-                        self._finalize_menu(list(self._menu_items)); self._menu_items = []
+                        self._finalize_menu(list(self._menu_items))
+                        self._menu_items = []
                 return
             if any(k == key for k, _ in self._menu_items):
                 if len(self._menu_items) >= 2:
-                    self._finalize_menu(list(self._menu_items)); self._menu_items = []
+                    self._finalize_menu(list(self._menu_items))
+                    self._menu_items = []
             self._menu_items.append((key, label))
             if key in ("0", "Q", "q") or "back" in lw or "quit" in lw:
                 if len(self._menu_items) >= 2:
-                    self._finalize_menu(list(self._menu_items)); self._menu_items = []
+                    self._finalize_menu(list(self._menu_items))
+                    self._menu_items = []
             return
 
-        if re.match(r'^[=\-_*~#\s]+$', s): return
+        if re.match(r'^[=\-_*~#\s]+$', s):
+            return
 
         if _CHOICE_RE.match(s) or s.startswith("Choice:"):
             if len(self._menu_items) >= 2:
-                self._finalize_menu(list(self._menu_items)); self._menu_items = []
+                self._finalize_menu(list(self._menu_items))
+                self._menu_items = []
             return
 
         if ("AXIOM ULTIMATE HUNTER" in s or "PROUDLY PRESENTED" in s or
@@ -1367,7 +1393,8 @@ class AxiomUI(BoxLayout):
             return
 
         if len(self._menu_items) >= 2:
-            self._finalize_menu(list(self._menu_items)); self._menu_items = []
+            self._finalize_menu(list(self._menu_items))
+            self._menu_items = []
 
         if self._license_gate_visible:
             self.gate.set_status(s[:70], GOLD)
