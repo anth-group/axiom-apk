@@ -1,5 +1,5 @@
-# main.py - Axiom wallet monster v24.7 (paste + load license file + keyboard fix)
-import os, sys, io, json, threading, hashlib, random, traceback, types, signal, re, time, builtins, pathlib
+# main.py - Axiom wallet monster v24.7 (final fixed)
+import os, sys, io, json, threading, hashlib, random, traceback, types, signal, re, time, builtins
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.gridlayout import GridLayout
@@ -67,11 +67,11 @@ _MENU_SQ_RE = re.compile(r'^\s*\[([0-9A-Za-z]{1,3})\]\s+(.+?)\s*$')
 _MENU_DOT_RE = re.compile(r'^\s*([0-9A-Za-z]{1,3})[\.\)]\s+(.+?)\s*$')
 _NET_RE = re.compile(r'\s*\[Net:[^\]]*\]\s*$', re.I)
 _CHOICE_RE = re.compile(r'^\s*choice\b', re.I)
-_TOKEN_RE = re.compile(r'eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+')
+_TOKEN_RE = re.compile(r'eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+')
 
 _MAIN_THREAD_IDENT = threading.main_thread().ident
 
-# ---------------- path shim ----------------
+# ---------------- SAFE path shim (only /sdcard/...) ----------------
 _ORIG_OPEN = builtins.open
 _ORIG_EXISTS = os.path.exists
 _ORIG_MAKEDIRS = os.makedirs
@@ -103,20 +103,34 @@ def _get_shim_live_dir():
     return _SHIM_LIVE_DIR
 
 def _map_live_path(p):
-    if isinstance(p, (str, pathlib.PurePath)):
-        s = str(p)
-        if s == "/sdcard/live":
+    try:
+        if isinstance(p, bytes):
+            s = p.decode("utf-8", "ignore")
+            m = _map_live_path(s)
+            if m != s:
+                return m.encode("utf-8")
+            return p
+        if not isinstance(p, str):
+            return p
+        # never touch python bundle / pyc paths
+        if "_python_bundle" in p or p.endswith(".pyc") or "/files/app/" in p or "/files/app" in p:
+            return p
+        if p == "/sdcard/live":
             return _get_shim_live_dir()
-        if s.startswith("/sdcard/live/"):
-            rel = s[len("/sdcard/live/"):]
+        if p.startswith("/sdcard/live/"):
+            rel = p[len("/sdcard/live/"):]
             return os.path.join(_get_shim_live_dir(), rel)
-        if s == "/sdcard":
+        if p == "/sdcard":
             return os.path.dirname(_get_shim_live_dir())
-        if s.startswith("/sdcard/"):
-            rel = s[len("/sdcard/"):]
-            try: base = os.path.dirname(_get_shim_live_dir())
-            except Exception: base = "/sdcard/.axiom"
+        if p.startswith("/sdcard/"):
+            rel = p[len("/sdcard/"):]
+            try:
+                base = os.path.dirname(_get_shim_live_dir())
+            except Exception:
+                base = "/sdcard/.axiom"
             return os.path.join(base, rel)
+    except Exception:
+        return p
     return p
 
 def _install_path_shim():
@@ -141,8 +155,8 @@ def _install_path_shim():
         return _ORIG_OS_OPEN(_map_live_path(p), *a, **k)
     def _os_mkdir(p, *a, **k):
         return _ORIG_OS_MKDIR(_map_live_path(p), *a, **k)
-    def _remove(p):
-        return _ORIG_REMOVE(_map_live_path(p))
+    def _remove(p, *a, **k):
+        return _ORIG_REMOVE(_map_live_path(p), *a, **k)
     def _rename(a, b):
         return _ORIG_RENAME(_map_live_path(a), _map_live_path(b))
     def _stat(p, *a, **k):
@@ -159,43 +173,7 @@ def _install_path_shim():
     os.remove = _remove
     os.rename = _rename
     os.stat = _stat
-    try:
-        _OrigPath = pathlib.Path
-        class _ShimPath(_OrigPath):
-            def __new__(cls, *args, **kw):
-                mapped = tuple(_map_live_path(a) for a in args)
-                return _OrigPath(mapped[0] if len(mapped) == 1 else mapped)
-            def open(self, *a, **k):
-                return _ORIG_OPEN(_map_live_path(str(self)), *a, **k)
-            def write_text(self, data, *a, **k):
-                p = _map_live_path(str(self))
-                try: _ORIG_MAKEDIRS(os.path.dirname(p), exist_ok=True)
-                except Exception: pass
-                with _ORIG_OPEN(p, "w", *a, **k) as f:
-                    return f.write(data)
-            def write_bytes(self, data, *a, **k):
-                p = _map_live_path(str(self))
-                try: _ORIG_MAKEDIRS(os.path.dirname(p), exist_ok=True)
-                except Exception: pass
-                with _ORIG_OPEN(p, "wb", *a, **k) as f:
-                    return f.write(data)
-            def read_text(self, *a, **k):
-                p = _map_live_path(str(self))
-                with _ORIG_OPEN(p, "r", *a, **k) as f:
-                    return f.read()
-            def read_bytes(self, *a, **k):
-                p = _map_live_path(str(self))
-                with _ORIG_OPEN(p, "rb", *a, **k) as f:
-                    return f.read()
-            def exists(self):
-                return _ORIG_EXISTS(_map_live_path(str(self)))
-            def mkdir(self, *a, **k):
-                return _ORIG_MAKEDIRS(_map_live_path(str(self)), *a, **k)
-            def unlink(self, *a, **k):
-                return _ORIG_REMOVE(_map_live_path(str(self)), *a, **k)
-        pathlib.Path = _ShimPath
-    except Exception:
-        pass
+    # NOTE: pathlib.Path is NOT patched anymore (this was breaking p4a import)
 
 # ---------------- android patches ----------------
 def _install_signal_patch():
@@ -357,7 +335,7 @@ class GlassButton(Button):
             self._r_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[radius])
             self._c_bd = Color(tint[0], tint[1], tint[2], 0.45)
             self._l_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, radius), width=1.2)
-        self.bind(pos=self._sync, size=self._sync_size, state=self._on_state)
+        self.bind(pos=self._sync, size=self._sync_size, state=self._on_state, disabled=self._on_disabled)
         self._apply_visual()
 
     def _sync(self, *a):
@@ -380,6 +358,8 @@ class GlassButton(Button):
             self._c_bg.rgba = (1, 1, 1, 0.07)
             self._c_bd.rgba = (self._tint[0], self._tint[1], self._tint[2], 0.45)
         self.color = self._text_color
+    def _on_disabled(self, *a):
+        self._apply_visual()
     def set_selected(self, sel):
         self._selected = sel; self._apply_visual()
     def set_disabled(self, d):
@@ -407,7 +387,6 @@ class Card(BoxLayout):
         if self._border:
             self._l2.rounded_rectangle = (self.x, self.y, self.width, self.height, self._radius)
 
-# ---------------- license gate ----------------
 class LicenseGate(BoxLayout):
     def __init__(self, on_verify=None, on_theme=None, **kw):
         super().__init__(orientation="vertical", padding=dp(16), spacing=dp(10), **kw)
@@ -422,8 +401,8 @@ class LicenseGate(BoxLayout):
 
         trow = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
         trow.add_widget(Label(text="", size_hint_x=0.82))
-        self.theme_btn = GlassButton(text="◐", size_hint_x=None, width=dp(42),
-                                     font_size=dp(18), bold=True, tint=ACCENT2)
+        self.theme_btn = GlassButton(text="THEME", size_hint_x=None, width=dp(66),
+                                     font_size=dp(11), bold=True, tint=ACCENT2)
         self.theme_btn.bind(on_press=lambda x: self._toggle_theme())
         trow.add_widget(self.theme_btn)
         self.add_widget(trow)
@@ -458,7 +437,6 @@ class LicenseGate(BoxLayout):
             self._tier_buttons[t] = b
         self.add_widget(grid)
 
-        # token row
         token_row = BoxLayout(size_hint_y=None, height=dp(56), spacing=dp(6))
         token_card = Card(orientation="vertical", bg=INPUT_BG, padding=dp(6),
                           size_hint_x=0.66)
@@ -481,13 +459,12 @@ class LicenseGate(BoxLayout):
         token_row.add_widget(self.verify_btn)
         self.add_widget(token_row)
 
-        # PASTE + LOAD buttons row
         aux_row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-        self.paste_btn = GlassButton(text="📋 PASTE", font_size=dp(12), bold=True,
+        self.paste_btn = GlassButton(text="PASTE", font_size=dp(12), bold=True,
                                      size_hint_x=0.5, tint=ACCENT2)
         self.paste_btn.bind(on_press=lambda x: self._paste_clipboard())
         aux_row.add_widget(self.paste_btn)
-        self.load_btn = GlassButton(text="📂 LOAD FILE", font_size=dp(12), bold=True,
+        self.load_btn = GlassButton(text="LOAD FILE", font_size=dp(12), bold=True,
                                     size_hint_x=0.5, tint=ACCENT2)
         self.load_btn.bind(on_press=lambda x: self._open_file_chooser())
         aux_row.add_widget(self.load_btn)
@@ -538,6 +515,11 @@ class LicenseGate(BoxLayout):
                 data = Clipboard.paste() or ""
             except Exception:
                 data = ""
+            if not data:
+                try:
+                    data = Clipboard.get("text/plain") or ""
+                except Exception:
+                    data = ""
             data = data.strip()
             if not data:
                 self.set_status("Clipboard is empty", ERR)
@@ -577,65 +559,86 @@ class LicenseGate(BoxLayout):
         return None
 
     def _open_file_chooser(self):
-        try:
-            paths = []
+        def _do_open(*a):
             try:
-                paths.append(App.get_running_app().user_data_dir)
-            except Exception:
-                pass
-            for p in ("/sdcard/Download", "/sdcard/Documents", "/sdcard"):
+                paths = []
+                for p in ("/sdcard/Download", "/sdcard/Documents", "/sdcard"):
+                    try:
+                        if _ORIG_ISDIR(p):
+                            paths.append(p)
+                    except Exception:
+                        continue
                 try:
-                    if os.path.isdir(p):
-                        paths.append(p)
+                    paths.append(App.get_running_app().user_data_dir)
                 except Exception:
-                    continue
-            start = paths[0] if paths else "."
-            chooser = FileChooserListView(
-                path=start,
-                filters=["*.txt", "*.lic", "*.license"],
-                size_hint=(0.95, 0.85),
-            )
-            content = BoxLayout(orientation="vertical", padding=dp(8), spacing=dp(8))
-            content.add_widget(chooser)
-            btns = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-            cancel = GlassButton(text="CANCEL", size_hint_x=0.5, tint=ERR, font_size=dp(13), bold=True)
-            okb = GlassButton(text="LOAD", size_hint_x=0.5, tint=OK, font_size=dp(13), bold=True)
-            btns.add_widget(cancel)
-            btns.add_widget(okb)
-            content.add_widget(btns)
+                    pass
+                start = paths[0] if paths else "."
+                chooser = FileChooserListView(
+                    path=start,
+                    filters=["*.txt", "*.TXT", "*.lic", "*.license", "*.json"],
+                    size_hint=(0.95, 0.85),
+                )
+                content = BoxLayout(orientation="vertical", padding=dp(8), spacing=dp(8))
+                content.add_widget(chooser)
+                btns = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+                cancel = GlassButton(text="CANCEL", size_hint_x=0.5, tint=ERR, font_size=dp(13), bold=True)
+                okb = GlassButton(text="LOAD", size_hint_x=0.5, tint=OK, font_size=dp(13), bold=True)
+                btns.add_widget(cancel)
+                btns.add_widget(okb)
+                content.add_widget(btns)
 
-            popup = Popup(title="Select license .txt file", content=content,
-                          size_hint=(0.95, 0.9), title_size=dp(14))
-            self._popup = popup
+                popup = Popup(title="Select license .txt file", content=content,
+                              size_hint=(0.95, 0.9), title_size=dp(14))
+                self._popup = popup
 
-            def _close(*a):
-                try: popup.dismiss()
-                except Exception: pass
-                self._popup = None
-
-            def _load(*a):
-                try:
-                    sel = chooser.selection
-                    if not sel:
-                        self.set_status("Select a .txt file", ERR)
-                        return
-                    path = sel[0]
-                    popup.dismiss()
+                def _close(*a):
+                    try: popup.dismiss()
+                    except Exception: pass
                     self._popup = None
-                    self._load_file(path)
-                except Exception as e:
-                    self.set_status(f"Load err: {str(e)[:40]}", ERR)
 
-            cancel.bind(on_press=_close)
-            okb.bind(on_press=_load)
-            popup.open()
-        except Exception as e:
-            self.set_status(f"Chooser err: {str(e)[:40]}", ERR)
+                def _load(*a):
+                    try:
+                        sel = chooser.selection
+                        if not sel:
+                            self.set_status("Select a .txt file", ERR)
+                            return
+                        path = sel[0]
+                        popup.dismiss()
+                        self._popup = None
+                        self._load_file(path)
+                    except Exception as e:
+                        self.set_status(f"Load err: {str(e)[:40]}", ERR)
+
+                cancel.bind(on_press=_close)
+                okb.bind(on_press=_load)
+                popup.open()
+            except Exception as e:
+                self.set_status(f"Chooser err: {str(e)[:40]}", ERR)
+
+        # request permissions first on Android
+        try:
+            from android.permissions import request_permissions, Permission
+            perms = []
+            for name in ("READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "MANAGE_EXTERNAL_STORAGE"):
+                p = getattr(Permission, name, None)
+                if p:
+                    perms.append(p)
+            if perms:
+                request_permissions(perms, lambda p, g: Clock.schedule_once(_do_open, 0.2))
+            else:
+                _do_open()
+        except Exception:
+            _do_open()
 
     def _load_file(self, path):
         try:
-            with _ORIG_OPEN(path, "r", encoding="utf-8", errors="ignore") as f:
-                content = f.read()
+            content = ""
+            try:
+                with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                    content = f.read()
+            except Exception:
+                with _ORIG_OPEN(path, "r", encoding="utf-8", errors="ignore") as f:
+                    content = f.read()
             token = self._extract_token(content)
             if not token:
                 self.set_status("No token found in file", ERR)
@@ -698,14 +701,14 @@ class LicenseGate(BoxLayout):
         except Exception: pass
     def set_busy(self, busy):
         try:
-            self.verify_btn.disabled = busy
+            self.verify_btn.set_disabled(busy)
             self.verify_btn.opacity = 1 if not busy else 0.5
             for b in self._tier_buttons.values():
-                b.disabled = busy
+                b.set_disabled(busy)
                 b.opacity = 1 if not busy else 0.5
-            self.paste_btn.disabled = busy
+            self.paste_btn.set_disabled(busy)
             self.paste_btn.opacity = 1 if not busy else 0.5
-            self.load_btn.disabled = busy
+            self.load_btn.set_disabled(busy)
             self.load_btn.opacity = 1 if not busy else 0.5
         except Exception: pass
 
@@ -767,8 +770,8 @@ class AxiomUI(BoxLayout):
                       font_size=dp(22), color=ACCENT, halign="left", valign="middle")
         title.bind(size=lambda l, *a: setattr(l, "text_size", l.size))
         top.add_widget(title)
-        self.theme_btn = GlassButton(text="◐", size_hint_x=None, width=dp(38),
-                                     font_size=dp(16), bold=True, tint=ACCENT2)
+        self.theme_btn = GlassButton(text="THEME", size_hint_x=None, width=dp(58),
+                                     font_size=dp(10), bold=True, tint=ACCENT2)
         self.theme_btn.bind(on_press=lambda x: self.toggle_theme())
         top.add_widget(self.theme_btn)
         self.lic = Label(text="License: ...", font_size=dp(12), color=DIM,
@@ -1294,10 +1297,6 @@ class AxiomUI(BoxLayout):
                 modname = fn[:-3] if fn.endswith(".py") else fn
                 mod = None
                 try:
-                    if modname in sys.modules:
-                        del sys.modules[modname]
-                except Exception: pass
-                try:
                     mod = importlib.import_module(modname)
                 except Exception as imp_err:
                     import importlib.util
@@ -1308,7 +1307,6 @@ class AxiomUI(BoxLayout):
                         spec.loader.exec_module(mod)
                     else:
                         if self._license_gate_visible:
-                            self.gate.set_busy(False)
                             self.gate.set_status(f"Import failed: {imp_err}"[:70], ERR)
                             self._verifying = False; self._verify_start = 0
                         else:
@@ -1321,7 +1319,6 @@ class AxiomUI(BoxLayout):
                     if callable(f): f(); ran = True; break
             except SystemExit:
                 if self._license_gate_visible:
-                    self.gate.set_busy(False)
                     self._verifying = False
                     self._verify_start = 0
                     if not self._menu_items:
@@ -1332,7 +1329,6 @@ class AxiomUI(BoxLayout):
                             self.gate.set_status(f"Rejected. HWID {hw}", ERR)
             except Exception:
                 if self._license_gate_visible:
-                    self.gate.set_busy(False)
                     self._verifying = False
                     self._verify_start = 0
                     hw = (self._hwid or "?")[:8]
